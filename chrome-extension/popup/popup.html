@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <title>OpenDownloader</title>
+</head>
+<body>
+  <header>
+    <img src="../icons/icon48.png" alt="" width="32" height="32">
+    <h1>OpenDownloader</h1>
+  </header>
+
+  <section id="status" class="status" role="status" aria-live="polite">
+    <span id="dot" class="dot"></span>
+    <div>
+      <strong id="status-title">Checking…</strong>
+      <p id="status-detail"></p>
+    </div>
+  </section>
+
+  <section id="media" class="media" hidden>
+    <h2>Detected media</h2>
+    <ul id="media-list"></ul>
+  </section>
+
+  <section class="options">
+    <label><input type="checkbox" id="enabled"> Capture downloads</label>
+    <label><input type="checkbox" id="captureAll"> Capture every file type</label>
+    <label><input type="checkbox" id="showOverlay"> Show download button on videos</label>
+    <p class="hint">By default only archives, disk images, video and audio are captured.</p>
+  </section>
+
+  <footer>
+    <button id="recheck" type="button">Check connection</button>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

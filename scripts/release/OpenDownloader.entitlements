@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Hardened runtime memblokir Apple Events kecuali diminta. Dipakai hanya oleh aksi
+       "Shut down" (System Events); tanpa ini aksi itu gagal diam-diam pada build rilis. -->
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>

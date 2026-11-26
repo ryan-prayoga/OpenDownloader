@@ -1,0 +1,11 @@
+[package]
+name = "opendownloader-ipc"
+description = "Protokol dan klien IPC antara native host Chrome dan aplikasi OpenDownloader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

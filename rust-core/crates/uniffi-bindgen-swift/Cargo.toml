@@ -1,0 +1,10 @@
+[package]
+name = "uniffi-bindgen-swift"
+description = "Generator binding Swift untuk opendownloader-core (dijalankan lewat cargo run)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+uniffi = { version = "0.32", features = ["cli"] }

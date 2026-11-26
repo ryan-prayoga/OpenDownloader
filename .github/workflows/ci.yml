@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust tests and lint
+        working-directory: rust-core
+        run: |
+          rustup component add clippy
+          cargo test --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: Extension tests
+        run: node --test chrome-extension/test/*.test.mjs
+      - name: Rust core and Swift bindings
+        run: |
+          scripts/build-core.sh --no-typecheck
+          scripts/sync-bridge.sh
+      - name: App tests
+        run: scripts/test-app.sh
+      - name: App bundle
+        run: scripts/build-app.sh --skip-core

@@ -1,0 +1,12 @@
+[package]
+name = "opendownloader-host"
+description = "Chrome Native Messaging host untuk OpenDownloader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+opendownloader-ipc = { version = "0.1.0", path = "../opendownloader-ipc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

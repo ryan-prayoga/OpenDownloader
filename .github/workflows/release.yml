@@ -1,0 +1,38 @@
+name: Release
+
+# Dipicu tag versi, mis. v0.1.0. Versinya harus sama dengan rust-core/Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the app version
+        run: scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+      - name: Build the disk image
+        run: scripts/release.sh --no-layout
+      - name: Package the extension and checksums
+        run: scripts/package-extension.sh
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/release
+          shasum -a 256 *.dmg *.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.dmg *.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "OpenDownloader ${GITHUB_REF_NAME#v}" \
+            --notes-file ../../.github/release-notes.md

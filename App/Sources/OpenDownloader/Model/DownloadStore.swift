@@ -1,0 +1,366 @@
+import CoreBridge
+import Foundation
+import Observation
+
+/// Unduhan yang menunggu waktu mulainya.
+struct ScheduledDownload: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var url: String
+    var startAt: Date
+}
+
+/// Sumber kebenaran UI: membungkus engine Rust, memetakan snapshot ke item, dan menyimpan
+/// pilihan sidebar. Engine dibaca dengan polling (`refresh()`), bukan callback.
+@Observable
+final class DownloadStore {
+    /// Jumlah sampel kecepatan yang disimpan per unduhan dan global (sekitar 10-40 detik).
+    static let historyLength = 60
+    static let scheduleKey = "scheduledDownloads"
+
+    private(set) var items: [DownloadItem] = []
+    private(set) var globalSpeedHistory: [Double] = []
+    /// Menunggu waktu mulai; dimulai otomatis oleh `refresh()` saat waktunya tiba.
+    private(set) var scheduled: [ScheduledDownload] = []
+    var selection: SidebarSelection = .all
+    var selectedItemID: UInt64?
+    /// Pesan galat terakhir untuk ditampilkan; UI mengosongkannya setelah ditampilkan.
+    var lastError: String?
+
+    /// Dipanggil dengan ID setiap kali engine menerima unduhan baru (dari UI, extension, atau jadwal).
+    @ObservationIgnored var onStarted: ((UInt64) -> Void)?
+
+    /// Dipanggil sekali per unduhan saat statusnya menjadi `completed`.
+    @ObservationIgnored var onCompleted: ((DownloadItem) -> Void)?
+
+    /// Dipanggil setelah setiap `refresh()` dengan item yang tampil (untuk Dock dan menu bar).
+    @ObservationIgnored var onRefresh: (([DownloadItem]) -> Void)?
+
+    /// Folder tujuan unduhan baru; boleh diganti saat aplikasi berjalan.
+    @ObservationIgnored var downloadsFolder: URL
+
+    /// Batas tinggi video untuk unduhan baru (HLS, DASH, situs video); `nil` = terbaik. Berlaku
+    /// langsung, tanpa membuka ulang aplikasi.
+    @ObservationIgnored var maxVideoHeight: UInt32?
+
+    @ObservationIgnored private let engine: any DownloadEngineProtocol
+    @ObservationIgnored private let fileExists: (URL) -> Bool
+    @ObservationIgnored private let trashFile: (URL) throws -> Void
+    @ObservationIgnored private var requests: [UInt64: (url: URL, title: String)] = [:]
+    @ObservationIgnored private var histories: [UInt64: [Double]] = [:]
+    @ObservationIgnored private var knownStates: [UInt64: DownloadState] = [:]
+    @ObservationIgnored private var hidden: Set<UInt64> = []
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let scheduleDefaults: UserDefaults?
+
+    init(
+        engine: any DownloadEngineProtocol, downloadsFolder: URL,
+        fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
+        now: @escaping () -> Date = Date.init,
+        scheduleDefaults: UserDefaults? = nil,
+        trashFile: @escaping (URL) throws -> Void = DownloadStore.moveToTrash
+    ) {
+        self.engine = engine
+        self.downloadsFolder = downloadsFolder
+        self.fileExists = fileExists
+        self.trashFile = trashFile
+        self.now = now
+        self.scheduleDefaults = scheduleDefaults
+        if let data = scheduleDefaults?.data(forKey: Self.scheduleKey),
+            let saved = try? JSONDecoder().decode([ScheduledDownload].self, from: data)
+        {
+            scheduled = saved
+        }
+    }
+
+    // MARK: Turunan
+
+    var activeCount: Int { items.filter { $0.snapshot.state == .downloading }.count }
+
+    var totalSpeed: UInt64 {
+        items.filter { $0.snapshot.state == .downloading }.reduce(0) { $0 + $1.snapshot.speedBytesPerSec }
+    }
+
+    var visibleItems: [DownloadItem] { items.filter { Self.matches($0, selection) } }
+
+    func count(for selection: SidebarSelection) -> Int { items.filter { Self.matches($0, selection) }.count }
+
+    var selectedItem: DownloadItem? { selectedItemID.flatMap(item) }
+
+    func item(_ id: UInt64) -> DownloadItem? { items.first { $0.id == id } }
+
+    private static func matches(_ item: DownloadItem, _ selection: SidebarSelection) -> Bool {
+        let state = item.snapshot.state
+        switch selection {
+        case .all: return true
+        case .downloading: return state == .downloading
+        case .paused: return state == .paused
+        case .completed: return state == .completed
+        case .failed: return state == .failed
+        case .category(let category): return item.category == category
+        }
+    }
+
+    // MARK: Menambah
+
+    @discardableResult
+    func add(urlString: String, audio: AudioFormat? = nil) -> Bool {
+        guard let url = URLInput.parse(urlString).first else {
+            lastError = "That is not a valid http or https link."
+            return false
+        }
+        return add(url: url, audio: audio)
+    }
+
+    /// Menambah semua tautan di `text`. Mengembalikan jumlah yang berhasil ditambahkan.
+    @discardableResult
+    func addLinks(from text: String, audio: AudioFormat? = nil) -> Int {
+        let urls = URLInput.parse(text)
+        guard !urls.isEmpty else {
+            lastError = "No http or https links were found."
+            return 0
+        }
+        return urls.filter { add(url: $0, audio: audio) }.count
+    }
+
+    @discardableResult
+    func add(url: URL, audio: AudioFormat? = nil) -> Bool {
+        do {
+            _ = try performAdd(url: url, suggestedName: nil, headers: [], audio: audio)
+            lastError = nil
+            return true
+        } catch {
+            lastError = Self.message(for: error)
+            return false
+        }
+    }
+
+    /// Permintaan dari native host Chrome. Galat dilempar (bukan disimpan di `lastError`) karena
+    /// alasannya dibalas ke extension.
+    func addFromHost(_ request: IpcAddRequest) throws -> UInt64 {
+        guard let url = URLInput.parse(request.url).first else {
+            throw EngineError.InvalidRequest(message: "That is not a valid http or https link.")
+        }
+        let headers = Self.headerFields(cookies: request.cookies, referrer: request.referrer, userAgent: request.userAgent)
+        return try performAdd(
+            url: url, suggestedName: request.filename, headers: headers, audio: request.audioFormat,
+            quality: request.maxHeight)
+    }
+
+    /// Header untuk mengunduh ulang dengan sesi browser yang sama; field kosong dilewati.
+    static func headerFields(cookies: String?, referrer: String?, userAgent: String?) -> [HeaderField] {
+        [("Cookie", cookies), ("Referer", referrer), ("User-Agent", userAgent)].compactMap { name, value in
+            guard let value, !value.isEmpty else { return nil }
+            return HeaderField(name: name, value: value)
+        }
+    }
+
+    private func performAdd(
+        url: URL, suggestedName: String?, headers: [HeaderField], audio requestedAudio: AudioFormat? = nil,
+        quality: UInt32? = nil
+    ) throws -> UInt64 {
+        let suggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // Hanya halaman video (yt-dlp) yang bisa jadi audio; berkas lain mengabaikan permintaan audio.
+        let audio = isPageUrl(url: url.absoluteString) ? requestedAudio : nil
+        var fileName = suggested.isEmpty
+            ? DestinationPlanner.fileName(from: url, audio: audio) : DestinationPlanner.sanitize(suggested)
+        if let audio { fileName = DestinationPlanner.audioFileName(fileName, format: audio) }
+        let taken = Set(items.map(\.snapshot.destPath))
+        let destination = DestinationPlanner.uniqueDestination(
+            folder: downloadsFolder, fileName: fileName,
+            exists: { [fileExists] in fileExists($0) || taken.contains($0.path) })
+        let spec = DownloadSpec(url: url.absoluteString, destPath: destination.path, headers: headers, expectedSha256: nil,
+            maxHeight: quality ?? maxVideoHeight, audioFormat: audio)
+
+        let id = try engine.addDownload(spec: spec)
+        requests[id] = (url, destination.lastPathComponent)
+        refresh()
+        onStarted?(id)
+        return id
+    }
+
+    // MARK: Penjadwalan
+
+    /// Jadwalkan semua tautan di `text` mulai `date`. Waktu yang sudah lewat memulai langsung.
+    /// Mengembalikan jumlah tautan yang diterima.
+    @discardableResult
+    func schedule(text: String, at date: Date) -> Int {
+        let urls = URLInput.parse(text)
+        guard !urls.isEmpty else {
+            lastError = "No http or https links were found."
+            return 0
+        }
+        if date <= now() { return urls.filter { add(url: $0) }.count }
+        scheduled.append(contentsOf: urls.map { ScheduledDownload(url: $0.absoluteString, startAt: date) })
+        persistSchedules()
+        return urls.count
+    }
+
+    func startScheduledNow(_ id: UUID) {
+        guard let item = scheduled.first(where: { $0.id == id }) else { return }
+        removeScheduled(id)
+        if let url = URL(string: item.url) { add(url: url) }
+    }
+
+    func removeScheduled(_ id: UUID) {
+        scheduled.removeAll { $0.id == id }
+        persistSchedules()
+    }
+
+    private func persistSchedules() {
+        guard let scheduleDefaults else { return }
+        scheduleDefaults.set(try? JSONEncoder().encode(scheduled), forKey: Self.scheduleKey)
+    }
+
+    private func startDueSchedules() {
+        let due = scheduled.filter { $0.startAt <= now() }
+        guard !due.isEmpty else { return }
+        scheduled.removeAll { item in due.contains { $0.id == item.id } }
+        persistSchedules()
+        for item in due {
+            if let url = URL(string: item.url) { add(url: url) }
+        }
+    }
+
+    // MARK: Kontrol
+
+    func pause(_ id: UInt64) { control { try engine.pause(id: id) } }
+    func resume(_ id: UInt64) { control { try engine.resume(id: id) } }
+
+    func cancel(_ id: UInt64) {
+        control { try engine.cancel(id: id) }
+        hidden.insert(id)
+        if selectedItemID == id { selectedItemID = nil }
+        refresh()
+    }
+
+    func pauseAll() {
+        for item in items where item.snapshot.state == .downloading { pause(item.id) }
+    }
+
+    func resumeAll() {
+        for item in items where item.snapshot.state == .paused { resume(item.id) }
+    }
+
+    // MARK: Menghapus
+
+    /// `nil` kalau tidak ada yang bisa dihapus.
+    func deletionRequest(downloads ids: [UInt64], scheduled scheduledIDs: [UUID] = []) -> DeletionRequest? {
+        let targets = ids.compactMap(item)
+        let links = scheduledIDs.filter { id in scheduled.contains { $0.id == id } }
+        guard !targets.isEmpty || !links.isEmpty else { return nil }
+        var request = DeletionRequest(downloadIDs: targets.map(\.id), scheduledIDs: links)
+        request.completed = targets.filter { $0.snapshot.state == .completed }.count
+        request.unfinished = targets.count - request.completed
+        if request.count == 1 { request.singleName = targets.first?.title }
+        return request
+    }
+
+    /// "Delete All": yang sedang tampil menurut pilihan sidebar. Tautan terjadwal hanya di All Downloads.
+    func deletionRequestForVisible() -> DeletionRequest? {
+        deletionRequest(downloads: visibleItems.map(\.id), scheduled: selection == .all ? scheduled.map(\.id) : [])
+    }
+
+    /// Dijalankan setelah pengguna mengonfirmasi. Status dibaca ulang karena unduhan bisa selesai
+    /// selagi dialog terbuka. `trashFiles` hanya mengenai unduhan yang sudah selesai.
+    func delete(_ request: DeletionRequest, trashFiles: Bool) {
+        refresh()
+        var failures: [String] = []
+        for item in request.downloadIDs.compactMap(item) {
+            if item.snapshot.state != .completed {
+                cancel(item.id)
+                continue
+            }
+            if trashFiles {
+                do {
+                    try trashFile(item.destination)
+                } catch {
+                    // Tetap di daftar supaya pengguna masih bisa menemukan berkasnya.
+                    failures.append("\(item.title): \(error.localizedDescription)")
+                    continue
+                }
+            }
+            hidden.insert(item.id)
+            if selectedItemID == item.id { selectedItemID = nil }
+        }
+        request.scheduledIDs.forEach(removeScheduled)
+        if !failures.isEmpty {
+            lastError = "Could not move to the Trash:\n" + failures.joined(separator: "\n")
+        }
+        refresh()
+    }
+
+    /// Ke Trash, bukan dihapus permanen. Berkas yang sudah tidak ada dianggap beres; folder ditolak.
+    nonisolated static func moveToTrash(_ url: URL) throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return }
+        guard !isDirectory.boolValue else {
+            throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSLocalizedDescriptionKey: "Not a file."])
+        }
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    private func control(_ operation: () throws -> Void) {
+        do {
+            try operation()
+        } catch {
+            lastError = Self.message(for: error)
+        }
+        refresh()
+    }
+
+    // MARK: Sinkronisasi
+
+    func refresh() {
+        startDueSchedules()
+        var updated: [DownloadItem] = []
+        var completions: [DownloadItem] = []
+
+        for snapshot in engine.snapshots() {
+            guard let request = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
+
+            var history = histories[snapshot.id] ?? []
+            if snapshot.state == .downloading {
+                history.append(Double(snapshot.speedBytesPerSec))
+                history = Array(history.suffix(Self.historyLength))
+            }
+            histories[snapshot.id] = history
+
+            // Judul mengikuti path akhir dari engine: HLS berbasis TS tanpa ffmpeg berakhir sebagai `.ts`.
+            let title = URL(fileURLWithPath: snapshot.destPath).lastPathComponent
+            let item = DownloadItem(url: request.url, title: title, snapshot: snapshot, speedHistory: history)
+            if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
+            knownStates[snapshot.id] = snapshot.state
+            if snapshot.state != .cancelled { updated.append(item) }
+        }
+
+        items = updated
+        globalSpeedHistory = Array((globalSpeedHistory + [Double(totalSpeed)]).suffix(Self.historyLength))
+        if let selected = selectedItemID, !updated.contains(where: { $0.id == selected }) { selectedItemID = nil }
+        completions.forEach { onCompleted?($0) }
+        onRefresh?(updated)
+    }
+
+    /// Mulai membaca engine secara berkala: cepat saat ada unduhan aktif, lambat saat idle.
+    func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refresh()
+                try? await Task.sleep(for: .milliseconds(self.activeCount > 0 ? 150 : 700))
+            }
+        }
+    }
+
+    private static func message(for error: any Error) -> String {
+        if let engineError = error as? EngineError {
+            switch engineError {
+            case .InvalidRequest(let message), .UnknownDownload(let message),
+                .InvalidState(let message), .Internal(let message):
+                return message
+            }
+        }
+        return error.localizedDescription
+    }
+}

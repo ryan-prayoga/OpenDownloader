@@ -1,0 +1,33 @@
+[package]
+name = "opendownloader-core"
+description = "OpenDownloader download engine (Milestone 1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# libopendownloader_core.a dipakai aplikasi SwiftUI (lewat binding UniFFI);
+# rlib dipakai tes dan crate Rust lain di workspace.
+[lib]
+crate-type = ["lib", "staticlib"]
+
+[dependencies]
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+dash-mpd-core = "0.1.0"
+futures-util = "0.3.34"
+libc = "0.2.191"
+m3u8-rs = "6"
+opendownloader-ipc = { version = "0.1.0", path = "../opendownloader-ipc" }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls", "stream", "system-proxy"] }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.10.9"
+thiserror = "2.0.21"
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "io-util", "net", "process"] }
+tokio-util = "0.7.19"
+uniffi = "0.32"
+url = "2.5.9"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/opendownloader-core",
+    "crates/opendownloader-host",
+    "crates/opendownloader-ipc",
+    "crates/uniffi-bindgen-swift",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Proc-macro dan build script berjalan di mesin pembangun. Dylib proc-macro yang di-strip
+# gagal di-dlopen (mis-aligned LINKEDIT) saat MACOSX_DEPLOYMENT_TARGET di bawah SDK.
+[profile.release.build-override]
+strip = "none"

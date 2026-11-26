@@ -1,0 +1,114 @@
+import CoreBridge
+import AppKit
+import Foundation
+import Observation
+
+/// Status UI yang dipakai bersama oleh jendela utama dan popover menu bar.
+/// Sengaja berupa kelas `@Observable`, bukan `@State`: lihat `GlassUI/HoverState.swift`.
+@Observable
+final class UIState {
+    var showAddSheet = false
+    /// Menunggu konfirmasi di jendela utama.
+    var pendingDeletion: DeletionRequest?
+    var showInspector = true
+    var isDropTargeted = false
+    var isMenuDropTargeted = false
+    var addText = ""
+    var scheduleEnabled = false
+    /// Format audio untuk halaman video di sheet Add Download; `nil` = video.
+    var addAudio: AudioFormat?
+    var scheduleDate = Date().addingTimeInterval(3600)
+}
+
+/// Akar komposisi: membuat engine, store, dan layanan sistem lalu menyambungkannya.
+@Observable
+final class AppModel {
+    let ui = UIState()
+    @ObservationIgnored let downloadWindows = DownloadWindowPresenter()
+    let updates = UpdateChecker(
+        currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")
+    @ObservationIgnored private var updateTask: Task<Void, Never>?
+    private(set) var store: DownloadStore?
+    private(set) var startupError: String?
+    /// `nil` saat integrasi browser aktif; selain itu alasan soket IPC tidak bisa dibuka.
+    private(set) var ipcError: String?
+
+    @ObservationIgnored private let dock = DockTileController()
+    @ObservationIgnored let notifications = NotificationService()
+    let finish = FinishCoordinator(performer: SystemPowerPerformer())
+    @ObservationIgnored private var engine: DownloadEngine?
+    @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let settings = AppSettings()
+
+    init() {
+        notifications.configure()
+        // Diulang tiap jam; `checkIfDue` sendiri membatasi ke sekali sehari.
+        updateTask = Task { [updates] in
+            while !Task.isCancelled {
+                await updates.checkIfDue()
+                try? await Task.sleep(for: .seconds(3600))
+            }
+        }
+        do {
+            let engine = try DownloadEngine(
+                dbPath: try Self.databaseURL().path,
+                settings: EngineSettings(
+                    maxSegments: UInt32(settings.maxConnections), minSegmentSizeBytes: 1_048_576, maxRetries: 5))
+            let store = DownloadStore(
+                engine: engine, downloadsFolder: settings.downloadsFolder, scheduleDefaults: .standard)
+            store.onRefresh = { [dock, finish, settings] items in
+                dock.update(items: items)
+                let active = items.filter { $0.snapshot.state == .downloading }.count
+                let paused = items.filter { $0.snapshot.state == .paused }.count
+                finish.update(active: active, paused: paused, action: settings.finishAction)
+                finish.tick()
+            }
+            store.onStarted = { [downloadWindows] id in downloadWindows.present(id) }
+            store.onCompleted = { [notifications, settings] item in
+                if settings.notificationsEnabled { notifications.notifyCompleted(item) }
+            }
+            self.engine = engine
+            self.store = store
+            store.startPolling()
+            startBrowserIntegration(engine: engine, store: store)
+            if settings.notificationsEnabled { notifications.requestAuthorization() }
+        } catch {
+            startupError = "\(error.localizedDescription)"
+        }
+    }
+
+    /// Membuka soket untuk native host Chrome. Kegagalan tidak menghentikan aplikasi.
+    private func startBrowserIntegration(engine: DownloadEngine, store: DownloadStore) {
+        do {
+            try engine.startIpc(socketPath: Self.socketURL().path, handler: HostIpcHandler(store: store))
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [engine] _ in engine.stopIpc() }
+        } catch {
+            ipcError = Self.describe(error)
+        }
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        if let engineError = error as? EngineError {
+            switch engineError {
+            case .InvalidRequest(let m), .UnknownDownload(let m), .InvalidState(let m), .Internal(let m): return m
+            }
+        }
+        return error.localizedDescription
+    }
+
+    /// `~/Library/Application Support/OpenDownloader/ipc.sock`
+    private static func socketURL() throws -> URL {
+        try databaseURL().deletingLastPathComponent().appendingPathComponent("ipc.sock")
+    }
+
+    /// `~/Library/Application Support/OpenDownloader/state.db`
+    private static func databaseURL() throws -> URL {
+        let base = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let folder = base.appendingPathComponent("OpenDownloader", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("state.db")
+    }
+}

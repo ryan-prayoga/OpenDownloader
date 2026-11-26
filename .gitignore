@@ -1,0 +1,17 @@
+# Hasil build
+build/
+App/.build/
+rust-core/target/
+*.dmg
+
+# Instruksi dan catatan pribadi untuk asisten: jangan dipublikasikan
+CLAUDE.md
+.claude/
+
+# Sistem dan rahasia
+.DS_Store
+.env
+.env.*
+*.pem
+*.p12
+*.p8
