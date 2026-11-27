@@ -349,6 +349,8 @@ async fn resume_downloads_only_the_missing_bytes_and_result_is_identical() {
     let record = h.resumable().unwrap();
     let done_before: u64 = record.segments.iter().map(|s| s.done).sum();
 
+    // Koneksi lama masih bisa menulis ke buffer TCP setelah pembatalan di klien.
+    wait_until("koneksi sebelum resume ditutup", || h.server.active_connections() == 0).await;
     h.server.clear_requests();
     h.server.update(|c| c.chunk_delay = Duration::ZERO);
     let (result, progress) = h.run(h.request()).await;

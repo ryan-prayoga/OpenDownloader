@@ -156,6 +156,10 @@ impl TestServer {
         self.shared.body_bytes_sent.load(Ordering::SeqCst)
     }
 
+    pub fn active_connections(&self) -> usize {
+        self.shared.active.load(Ordering::SeqCst)
+    }
+
     pub fn update(&self, f: impl FnOnce(&mut ServerConfig)) {
         f(&mut self.shared.cfg.lock().unwrap());
     }
