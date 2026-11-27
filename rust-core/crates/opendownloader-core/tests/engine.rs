@@ -488,3 +488,91 @@ async fn malformed_sha256_is_rejected_before_any_network_request() {
     assert!(matches!(result.unwrap_err(), Error::InvalidRequest(_)));
     assert!(h.server.requests().is_empty());
 }
+
+// ---------------------------------------------------------------- halaman web bukan berkas
+
+const PAGE: &str = "<!DOCTYPE html><html><title>Download App</title></html>";
+
+async fn download_route(content_type: &str, dest_name: &str) -> (Result<Outcome, Error>, Harness, PathBuf) {
+    let config = ServerConfig::new(pattern(KIB)).with_route("/get", PAGE, content_type);
+    let harness = Harness::new(config).await;
+    let dest = harness.dir.path().join(dest_name);
+    let request = DownloadRequest { url: harness.server.url("/get"), dest: dest.clone(), ..harness.request() };
+    let result = harness.engine.download(request, Arc::new(Progress::default()), CancellationToken::new()).await;
+    (result, harness, dest)
+}
+
+#[tokio::test]
+async fn a_web_page_is_never_saved_as_the_requested_file() {
+    for (content_type, name) in [("text/html; charset=utf-8", "app.ipa"), ("TEXT/HTML", "a.zip"), ("application/xhtml+xml", "v.mp4")] {
+        let (result, harness, dest) = download_route(content_type, name).await;
+
+        assert!(matches!(result, Err(Error::WebPage)), "{content_type} {name}: {result:?}");
+        assert!(!dest.exists() && !part_path(&dest).exists(), "{name}");
+        assert!(!harness.dir.path().join(name).exists());
+    }
+}
+
+#[tokio::test]
+async fn pages_are_still_saved_when_a_page_is_what_was_asked_for() {
+    for name in ["index.html", "Page.HTM", "report.php", "tanpa-ekstensi"] {
+        let (result, _harness, dest) = download_route("text/html", name).await;
+
+        assert!(matches!(result, Ok(Outcome::Completed { .. })), "{name}: {result:?}");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), PAGE);
+    }
+}
+
+#[tokio::test]
+async fn other_content_types_are_not_treated_as_pages() {
+    for content_type in ["application/octet-stream", "text/plain", "application/zip", "text/htmlx"] {
+        let (result, _harness, _) = download_route(content_type, "app.ipa").await;
+
+        assert!(matches!(result, Ok(Outcome::Completed { .. })), "{content_type}: {result:?}");
+    }
+}
+
+/// Tautan sekali pakai: probe mendapat berkas, request berikutnya mendapat halaman.
+#[tokio::test]
+async fn a_link_that_turns_into_a_page_after_the_probe_fails_without_leaving_a_file() {
+    for ranges in [false, true] {
+        let mut config = ServerConfig::new(pattern(256 * KIB)).with_route("/file.bin", PAGE, "text/html");
+        config.routes_after = 1;
+        config.support_ranges = ranges;
+        let harness = Harness::new(config).await;
+
+        let result = harness.engine.download(harness.request(), Arc::new(Progress::default()), CancellationToken::new()).await;
+
+        assert!(result.is_err(), "ranges={ranges}: {result:?}");
+        assert!(!harness.dest().exists(), "ranges={ranges}");
+        if !ranges {
+            assert!(matches!(result, Err(Error::WebPage)), "{result:?}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------- bisa dilanjutkan atau tidak
+
+async fn reported_resumability(change: impl FnOnce(&mut ServerConfig)) -> Option<bool> {
+    let mut config = ServerConfig::new(pattern(256 * KIB));
+    change(&mut config);
+    let harness = Harness::new(config).await;
+    let progress = Arc::new(Progress::default());
+    assert_eq!(progress.resumable(), None, "belum diketahui sebelum probe");
+    let result = harness.engine.download(harness.request(), Arc::clone(&progress), CancellationToken::new()).await;
+    assert!(matches!(result, Ok(Outcome::Completed { .. })), "{result:?}");
+    progress.resumable()
+}
+
+#[tokio::test]
+async fn resume_needs_ranges_a_known_size_and_a_validator() {
+    assert_eq!(reported_resumability(|_| {}).await, Some(true), "Range + ETag");
+    assert_eq!(
+        reported_resumability(|c| { c.etag = None; c.last_modified = Some("Mon, 01 Jan 2024 00:00:00 GMT".to_owned()); }).await,
+        Some(true),
+        "Range + Last-Modified"
+    );
+    // Tanpa validator, lanjut tidak bisa dipastikan berkasnya sama: engine mengulang dari 0.
+    assert_eq!(reported_resumability(|c| c.etag = None).await, Some(false), "tanpa validator");
+    assert_eq!(reported_resumability(|c| c.support_ranges = false).await, Some(false), "tanpa Range");
+}

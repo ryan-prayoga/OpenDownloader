@@ -54,6 +54,31 @@ export function shouldIntercept(item, settings) {
   return fileExtensions(source).some((ext) => settings.extensions.includes(ext));
 }
 
+/**
+ * Alamat yang diminta ulang oleh app: setelah redirect. `item.url` adalah alamat pertama, yang sering
+ * hanya penerbit tautan (kadang sekali pakai) dan membalas halaman web kalau diminta lagi.
+ */
+export function downloadUrl(item) {
+  return isHttp(item.finalUrl) ? item.finalUrl : item.url;
+}
+
+/**
+ * Mengingat alamat yang diminta bukan dengan GET (form POST). App hanya bisa mengulang GET, jadi
+ * unduhan seperti itu dibiarkan di browser. `max` membatasi ingatan.
+ */
+export function createReplayGuard(max = 100) {
+  const posted = new Set();
+  return {
+    note({ method, url }) {
+      posted.delete(url);
+      if (method === "GET" || method === "HEAD") return;
+      posted.add(url);
+      if (posted.size > max) posted.delete(posted.values().next().value);
+    },
+    canReplay: (url) => !posted.has(url),
+  };
+}
+
 /** Header `Cookie`; `undefined` kalau kosong, tidak aman, atau terlalu besar (tidak dipotong). */
 export function cookieHeader(cookies) {
   if (!Array.isArray(cookies) || cookies.length === 0) return undefined;

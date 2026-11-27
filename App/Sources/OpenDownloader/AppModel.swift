@@ -10,6 +10,8 @@ final class UIState {
     var showAddSheet = false
     /// Menunggu konfirmasi di jendela utama.
     var pendingDeletion: DeletionRequest?
+    /// Memunculkan lagi jendela unduhan yang disembunyikan.
+    @ObservationIgnored var showDownloadWindow: (UInt64) -> Void = { _ in }
     var showInspector = true
     var isDropTargeted = false
     var isMenuDropTargeted = false
@@ -64,7 +66,11 @@ final class AppModel {
                 finish.tick()
             }
             store.onStarted = { [downloadWindows] id in downloadWindows.present(id) }
-            store.onCompleted = { [notifications, settings] item in
+            store.showCompletionWindowByDefault = settings.showCompletionWindow
+            store.sortsIntoCategoryFolders = settings.sortIntoCategoryFolders
+            ui.showDownloadWindow = { [downloadWindows] id in downloadWindows.present(id) }
+            store.onCompleted = { [weak store, notifications, settings, downloadWindows] item in
+                downloadWindows.completed(item.id, show: store?.showsCompletionWindow(item.id) ?? false)
                 if settings.notificationsEnabled { notifications.notifyCompleted(item) }
             }
             self.engine = engine

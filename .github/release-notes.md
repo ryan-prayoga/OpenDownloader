@@ -1,3 +1,10 @@
+## Highlights
+
+- A dark, subtly raised Dock icon and a matching macOS menu bar symbol.
+- Downloads can be sorted into folders by file type.
+- Simpler progress displays and per-download controls for keeping the download window open after completion.
+- The browser extension uses the final URL after redirects and leaves POST downloads in the browser. The app reports an error when a file link returns a web page.
+
 ## Install
 
 Apple Silicon Macs with macOS 14 or later.

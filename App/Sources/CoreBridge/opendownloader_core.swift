@@ -1016,13 +1016,20 @@ public struct DownloadSnapshot: Equatable, Hashable {
      */
     public var segments: [SegmentSnapshot]
     public var errorMessage: String?
+    /**
+     * `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
+     */
+    public var resumable: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: UInt64, destPath: String, state: DownloadState, totalBytes: UInt64?, downloadedBytes: UInt64, speedBytesPerSec: UInt64, 
         /**
          * Kosong untuk unduhan tanpa segmen (server tanpa Range) atau sebelum probe selesai.
-         */segments: [SegmentSnapshot], errorMessage: String?) {
+         */segments: [SegmentSnapshot], errorMessage: String?, 
+        /**
+         * `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
+         */resumable: Bool? = nil) {
         self.id = id
         self.destPath = destPath
         self.state = state
@@ -1031,6 +1038,7 @@ public struct DownloadSnapshot: Equatable, Hashable {
         self.speedBytesPerSec = speedBytesPerSec
         self.segments = segments
         self.errorMessage = errorMessage
+        self.resumable = resumable
     }
 
     
@@ -1056,7 +1064,8 @@ public struct FfiConverterTypeDownloadSnapshot: FfiConverterRustBuffer {
                 downloadedBytes: FfiConverterUInt64.read(from: &buf), 
                 speedBytesPerSec: FfiConverterUInt64.read(from: &buf), 
                 segments: FfiConverterSequenceTypeSegmentSnapshot.read(from: &buf), 
-                errorMessage: FfiConverterOptionString.read(from: &buf)
+                errorMessage: FfiConverterOptionString.read(from: &buf), 
+                resumable: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -1069,6 +1078,7 @@ public struct FfiConverterTypeDownloadSnapshot: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.speedBytesPerSec, into: &buf)
         FfiConverterSequenceTypeSegmentSnapshot.write(value.segments, into: &buf)
         FfiConverterOptionString.write(value.errorMessage, into: &buf)
+        FfiConverterOptionBool.write(value.resumable, into: &buf)
     }
 }
 
@@ -1774,6 +1784,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

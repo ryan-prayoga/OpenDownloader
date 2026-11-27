@@ -1,3 +1,4 @@
+import AppKit
 import GlassUI
 import SwiftUI
 
@@ -10,15 +11,55 @@ struct MenuBarLabel: View {
             Label {
                 Text(Formatting.speed(store.totalSpeed)).monospacedDigit()
             } icon: {
-                Image(systemName: "arrow.down.circle.fill")
+                Image(nsImage: Self.downloadIcon)
             }
         } else {
-            Image(systemName: "arrow.down.circle")
+            Image(nsImage: Self.downloadIcon)
+                .accessibilityLabel("OpenDownloader")
         }
     }
+
+    private static let downloadIcon: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            // Siluet ikon Dock tanpa bidang latar, agar terbaca sebagai template monokrom.
+            let stem = NSBezierPath(roundedRect: NSRect(x: 6.5, y: 1.5, width: 5, height: 8), xRadius: 1, yRadius: 1)
+            let arrowhead = NSBezierPath()
+            arrowhead.move(to: NSPoint(x: 4.1, y: 7.1))
+            arrowhead.line(to: NSPoint(x: 13.9, y: 7.1))
+            arrowhead.curve(to: NSPoint(x: 14.4, y: 8.5),
+                           controlPoint1: NSPoint(x: 14.7, y: 7.1), controlPoint2: NSPoint(x: 14.9, y: 7.9))
+            arrowhead.line(to: NSPoint(x: 9.6, y: 12.7))
+            arrowhead.curve(to: NSPoint(x: 8.4, y: 12.7),
+                           controlPoint1: NSPoint(x: 9.25, y: 13), controlPoint2: NSPoint(x: 8.75, y: 13))
+            arrowhead.line(to: NSPoint(x: 3.6, y: 8.5))
+            arrowhead.curve(to: NSPoint(x: 4.1, y: 7.1),
+                           controlPoint1: NSPoint(x: 3.1, y: 7.9), controlPoint2: NSPoint(x: 3.3, y: 7.1))
+            arrowhead.close()
+
+            let tray = NSBezierPath()
+            tray.move(to: NSPoint(x: 2.6, y: 11.5))
+            tray.line(to: NSPoint(x: 2.6, y: 13.6))
+            tray.curve(to: NSPoint(x: 4.7, y: 15.7),
+                       controlPoint1: NSPoint(x: 2.6, y: 14.8), controlPoint2: NSPoint(x: 3.5, y: 15.7))
+            tray.line(to: NSPoint(x: 13.3, y: 15.7))
+            tray.curve(to: NSPoint(x: 15.4, y: 13.6),
+                       controlPoint1: NSPoint(x: 14.5, y: 15.7), controlPoint2: NSPoint(x: 15.4, y: 14.8))
+            tray.line(to: NSPoint(x: 15.4, y: 11.5))
+            tray.lineWidth = 2
+            tray.lineCapStyle = .round
+
+            NSColor.black.set()
+            stem.fill()
+            arrowhead.fill()
+            tray.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 }
 
-/// Popover menu bar: kecepatan realtime, zona drop untuk tautan, dan unduhan terbaru.
+/// Popover menu bar: zona drop untuk tautan dan unduhan terbaru beserta kecepatannya.
 struct MenuBarPopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -42,8 +83,6 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-
-            SpeedGaugeView(samples: store.globalSpeedHistory, current: store.totalSpeed)
 
             dropZone(store)
 
@@ -111,7 +150,7 @@ struct MenuBarPopoverView: View {
                 Text(card.status == .downloading ? Formatting.speed(card.speedBytesPerSecond) : "")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            SegmentBarView(segments: card.segments, total: card.totalBytes, fraction: card.fraction, status: card.status)
+            ProgressBarView(fraction: card.fraction, status: card.status)
         }
     }
 }

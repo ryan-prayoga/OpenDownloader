@@ -43,6 +43,8 @@ pub struct TaskSnapshot {
     pub total_bytes: Option<u64>,
     pub downloaded_bytes: u64,
     pub speed_bytes_per_sec: u64,
+    /// Lihat `Progress::resumable`.
+    pub resumable: Option<bool>,
     /// Progres tiap segmen; kosong kalau unduhan tidak bersegmen.
     pub segments: Vec<SegmentProgress>,
     /// Pesan kegagalan terakhir; hanya terisi saat `state == Failed`.
@@ -228,6 +230,7 @@ impl Manager {
             total_bytes: task.progress.total(),
             downloaded_bytes: downloaded,
             speed_bytes_per_sec: speed,
+            resumable: task.progress.resumable(),
             segments: task.progress.segments(),
             error: inner.error.clone(),
         }

@@ -9,6 +9,8 @@ struct SettingsView: View {
     @AppStorage(AppSettings.notificationsKey) private var notificationsEnabled = true
     @AppStorage(AppSettings.finishActionKey) private var finishActionRaw = FinishAction.none.rawValue
     @AppStorage(AppSettings.maxVideoHeightKey) private var maxVideoHeight = 0
+    @AppStorage(AppSettings.showCompletionWindowKey) private var showCompletionWindow = true
+    @AppStorage(AppSettings.sortIntoCategoryFoldersKey) private var sortIntoCategoryFolders = true
 
     private var folderDisplay: String {
         folderPath.isEmpty ? AppSettings().downloadsFolder.path : folderPath
@@ -26,6 +28,10 @@ struct SettingsView: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
+                Toggle("Sort into folders by type", isOn: $sortIntoCategoryFolders)
+                Text("New downloads go into Video, Audio, Compressed, Programs, Documents, or Other inside the folder above. Missing folders are created.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Stepper(value: $maxConnections, in: AppSettings.connectionRange) {
                     Text("Connections per download: \(maxConnections)")
                 }
@@ -49,6 +55,12 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section("Download Window") {
+                Toggle("Show it when a download completes", isOn: $showCompletionWindow)
+                Text("The default for every download. You can change it for a single download in its window. When off, the window closes when the download completes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Browser Integration") {
                 if let error = model.ipcError {
                     Label("Unavailable: \(error)", systemImage: "exclamationmark.triangle.fill")
@@ -67,10 +79,16 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        // Tinggi tetap supaya muat di layar kecil; isinya bisa digulir.
+        .frame(width: 480, height: 640)
         .onChange(of: folderPath) { _, _ in
             model.store?.downloadsFolder = AppSettings().downloadsFolder
+        }
+        .onChange(of: sortIntoCategoryFolders) { _, sort in
+            model.store?.sortsIntoCategoryFolders = sort
+        }
+        .onChange(of: showCompletionWindow) { _, show in
+            model.store?.showCompletionWindowByDefault = show
         }
         .onChange(of: maxVideoHeight) { _, _ in
             model.store?.maxVideoHeight = AppSettings().maxVideoHeight

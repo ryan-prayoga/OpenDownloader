@@ -13,15 +13,16 @@ struct ScheduledDownload: Codable, Identifiable, Equatable {
 /// pilihan sidebar. Engine dibaca dengan polling (`refresh()`), bukan callback.
 @Observable
 final class DownloadStore {
-    /// Jumlah sampel kecepatan yang disimpan per unduhan dan global (sekitar 10-40 detik).
-    static let historyLength = 60
     static let scheduleKey = "scheduledDownloads"
 
     private(set) var items: [DownloadItem] = []
-    private(set) var globalSpeedHistory: [Double] = []
     /// Menunggu waktu mulai; dimulai otomatis oleh `refresh()` saat waktunya tiba.
     private(set) var scheduled: [ScheduledDownload] = []
     var selection: SidebarSelection = .all
+    /// Bawaan dari Settings untuk jendela saat selesai; berlaku juga bagi unduhan yang sedang berjalan.
+    var showCompletionWindowByDefault = true
+    /// Pilihan khusus per unduhan, kalau pengguna mengubahnya di jendela unduhan.
+    private var completionWindowChoices: [UInt64: Bool] = [:]
     var selectedItemID: UInt64?
     /// Pesan galat terakhir untuk ditampilkan; UI mengosongkannya setelah ditampilkan.
     var lastError: String?
@@ -38,6 +39,9 @@ final class DownloadStore {
     /// Folder tujuan unduhan baru; boleh diganti saat aplikasi berjalan.
     @ObservationIgnored var downloadsFolder: URL
 
+    /// Unduhan baru masuk ke subfolder kategorinya; berlaku langsung untuk unduhan berikutnya.
+    @ObservationIgnored var sortsIntoCategoryFolders = false
+
     /// Batas tinggi video untuk unduhan baru (HLS, DASH, situs video); `nil` = terbaik. Berlaku
     /// langsung, tanpa membuka ulang aplikasi.
     @ObservationIgnored var maxVideoHeight: UInt32?
@@ -46,7 +50,6 @@ final class DownloadStore {
     @ObservationIgnored private let fileExists: (URL) -> Bool
     @ObservationIgnored private let trashFile: (URL) throws -> Void
     @ObservationIgnored private var requests: [UInt64: (url: URL, title: String)] = [:]
-    @ObservationIgnored private var histories: [UInt64: [Double]] = [:]
     @ObservationIgnored private var knownStates: [UInt64: DownloadState] = [:]
     @ObservationIgnored private var hidden: Set<UInt64> = []
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -88,6 +91,14 @@ final class DownloadStore {
     var selectedItem: DownloadItem? { selectedItemID.flatMap(item) }
 
     func item(_ id: UInt64) -> DownloadItem? { items.first { $0.id == id } }
+
+    func showsCompletionWindow(_ id: UInt64) -> Bool {
+        completionWindowChoices[id] ?? showCompletionWindowByDefault
+    }
+
+    func setShowsCompletionWindow(_ show: Bool, for id: UInt64) {
+        completionWindowChoices[id] = show
+    }
 
     private static func matches(_ item: DownloadItem, _ selection: SidebarSelection) -> Bool {
         let state = item.snapshot.state
@@ -167,7 +178,7 @@ final class DownloadStore {
         if let audio { fileName = DestinationPlanner.audioFileName(fileName, format: audio) }
         let taken = Set(items.map(\.snapshot.destPath))
         let destination = DestinationPlanner.uniqueDestination(
-            folder: downloadsFolder, fileName: fileName,
+            folder: destinationFolder(for: fileName), fileName: fileName,
             exists: { [fileExists] in fileExists($0) || taken.contains($0.path) })
         let spec = DownloadSpec(url: url.absoluteString, destPath: destination.path, headers: headers, expectedSha256: nil,
             maxHeight: quality ?? maxVideoHeight, audioFormat: audio)
@@ -177,6 +188,21 @@ final class DownloadStore {
         refresh()
         onStarted?(id)
         return id
+    }
+
+    /// Folder untuk berkas bernama `fileName`. Folder kategori dibuat saat pertama dibutuhkan;
+    /// kalau tidak bisa (mis. ada berkas biasa dengan nama itu), dipakai folder unduhan utama.
+    private func destinationFolder(for fileName: String) -> URL {
+        guard sortsIntoCategoryFolders else { return downloadsFolder }
+        let folder = downloadsFolder.appendingPathComponent(
+            DownloadCategory.classify(fileName: fileName).title, isDirectory: true)
+        do {
+            // Berhasil juga kalau foldernya sudah ada.
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        } catch {
+            return downloadsFolder
+        }
     }
 
     // MARK: Penjadwalan
@@ -319,23 +345,15 @@ final class DownloadStore {
         for snapshot in engine.snapshots() {
             guard let request = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
 
-            var history = histories[snapshot.id] ?? []
-            if snapshot.state == .downloading {
-                history.append(Double(snapshot.speedBytesPerSec))
-                history = Array(history.suffix(Self.historyLength))
-            }
-            histories[snapshot.id] = history
-
             // Judul mengikuti path akhir dari engine: HLS berbasis TS tanpa ffmpeg berakhir sebagai `.ts`.
             let title = URL(fileURLWithPath: snapshot.destPath).lastPathComponent
-            let item = DownloadItem(url: request.url, title: title, snapshot: snapshot, speedHistory: history)
+            let item = DownloadItem(url: request.url, title: title, snapshot: snapshot)
             if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
             knownStates[snapshot.id] = snapshot.state
             if snapshot.state != .cancelled { updated.append(item) }
         }
 
         items = updated
-        globalSpeedHistory = Array((globalSpeedHistory + [Double(totalSpeed)]).suffix(Self.historyLength))
         if let selected = selectedItemID, !updated.contains(where: { $0.id == selected }) { selectedItemID = nil }
         completions.forEach { onCompleted?($0) }
         onRefresh?(updated)

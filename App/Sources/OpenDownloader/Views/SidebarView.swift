@@ -1,4 +1,3 @@
-import GlassUI
 import SwiftUI
 
 struct SidebarView: View {
@@ -26,16 +25,6 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Pengukur hanya tampil saat ada unduhan berjalan; saat idle isinya cuma "—" dan garis datar.
-            if store.activeCount > 0 {
-                SpeedGaugeView(samples: store.globalSpeedHistory, current: store.totalSpeed)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: store.activeCount > 0)
     }
 
     private func row(_ value: SidebarSelection, _ title: LocalizedStringKey, _ symbol: String) -> some View {

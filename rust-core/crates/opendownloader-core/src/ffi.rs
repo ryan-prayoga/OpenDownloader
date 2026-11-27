@@ -123,6 +123,9 @@ pub struct DownloadSnapshot {
     /// Kosong untuk unduhan tanpa segmen (server tanpa Range) atau sebelum probe selesai.
     pub segments: Vec<SegmentSnapshot>,
     pub error_message: Option<String>,
+    /// `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
+    #[uniffi(default = None)]
+    pub resumable: Option<bool>,
 }
 
 impl From<TaskSnapshot> for DownloadSnapshot {
@@ -144,6 +147,7 @@ impl From<TaskSnapshot> for DownloadSnapshot {
                 })
                 .collect(),
             error_message: s.error,
+            resumable: s.resumable,
         }
     }
 }

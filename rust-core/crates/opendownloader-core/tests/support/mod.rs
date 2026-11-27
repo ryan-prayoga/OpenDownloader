@@ -40,6 +40,8 @@ pub struct ServerConfig {
     pub flaky: std::collections::HashMap<String, usize>,
     /// Jeda sebelum membalas rute statis.
     pub route_delay: Duration,
+    /// Rute statis ini hanya berlaku mulai request ke-(N+1): meniru tautan sekali pakai.
+    pub routes_after: usize,
 }
 
 impl ServerConfig {
@@ -58,6 +60,7 @@ impl ServerConfig {
             routes: std::collections::HashMap::new(),
             flaky: std::collections::HashMap::new(),
             route_delay: Duration::ZERO,
+            routes_after: 0,
         }
     }
 
@@ -249,7 +252,9 @@ async fn handle(mut stream: TcpStream, shared: Arc<Shared>) {
         let _ = stream.write_all(resp.as_bytes()).await;
         return;
     }
-    if let Some((body, content_type)) = cfg.routes.get(&route_key) {
+    if let Some((body, content_type)) = cfg.routes.get(&route_key).filter(|_| {
+        shared.log.lock().unwrap().len() > cfg.routes_after
+    }) {
         if !cfg.route_delay.is_zero() {
             tokio::time::sleep(cfg.route_delay).await;
         }

@@ -56,8 +56,7 @@ private struct DownloadDetail: View {
             }
 
             HStack(spacing: 12) {
-                SegmentBarView(
-                    segments: card.segments, total: card.totalBytes, fraction: card.fraction, status: card.status)
+                ProgressBarView(fraction: card.fraction, status: card.status)
                 if let fraction = card.fraction {
                     Text(card.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
                         .font(.title3.weight(.semibold))
@@ -66,7 +65,8 @@ private struct DownloadDetail: View {
                 }
             }
 
-            Text(card.detail())
+            // Satu-satunya info kecepatan di jendela ini, di baris yang sama dengan ukuran dan sisa waktu.
+            Text(card.status == .downloading ? "\(Formatting.speed(card.speedBytesPerSecond)) • \(card.detail())" : card.detail())
                 .font(.callout)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -74,8 +74,8 @@ private struct DownloadDetail: View {
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if card.status == .downloading {
-                SpeedGaugeView(samples: item.speedHistory, current: item.snapshot.speedBytesPerSec)
+            if card.status != .completed && card.status != .cancelled {
+                resumeNote(item.snapshot.resumable)
             }
 
             Text(item.destination.deletingLastPathComponent().path)
@@ -83,6 +83,16 @@ private struct DownloadDetail: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+
+            if card.status != .completed && card.status != .cancelled {
+                Toggle(
+                    "Show this window when the download completes",
+                    isOn: Binding(
+                        get: { store.showsCompletionWindow(item.id) },
+                        set: { store.setShowsCompletionWindow($0, for: item.id) })
+                )
+                .toggleStyle(.checkbox)
+            }
 
             Divider()
 
@@ -101,11 +111,39 @@ private struct DownloadDetail: View {
         }
     }
 
+    /// Satu baris pendek; penjelasannya ada di tooltip.
+    private func resumeNote(_ resumable: Bool?) -> some View {
+        let note: (text: String, symbol: String, color: Color, help: String) =
+            switch resumable {
+            case true?:
+                ("Resume supported", "checkmark.circle.fill", .green,
+                 "Pause and continue later, as long as OpenDownloader stays open.")
+            case false?:
+                ("No resume · pausing starts over", "exclamationmark.triangle.fill", .orange,
+                 "This download can't continue from where it stopped. Pausing or retrying starts from the beginning.")
+            case nil:
+                ("Checking resume support…", "ellipsis.circle", .secondary, "Waiting for the server.")
+            }
+        return Label {
+            Text(note.text).foregroundStyle(.secondary)
+        } icon: {
+            Image(systemName: note.symbol).foregroundStyle(note.color)
+        }
+        .font(.caption)
+        .help(note.help)
+    }
+
     // Sengaja tanpa tombol default: jendela ini merebut fokus saat unduhan mulai, jadi Return yang
     // sedang diketik di aplikasi lain tidak boleh menjeda, membatalkan, atau membuka apa pun.
     private func buttons(_ status: DownloadStatus) -> some View {
         HStack {
-            Button("Show in Finder") { FileActions.reveal(item.destination) }
+            // Berkasnya baru ada setelah selesai; sebelum itu yang berguna adalah menyingkirkan jendela.
+            if status == .completed {
+                Button("Show in Finder") { FileActions.reveal(item.destination) }
+            } else {
+                Button("Hide", action: close)
+                    .help("The download continues. Double-click it in the list to show this window again.")
+            }
             Spacer()
             switch status {
             case .downloading:

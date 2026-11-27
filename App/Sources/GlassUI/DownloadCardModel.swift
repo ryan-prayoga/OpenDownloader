@@ -14,13 +14,12 @@ public struct DownloadCardModel: Identifiable, Equatable, Sendable {
     public var totalBytes: UInt64?
     public var downloadedBytes: UInt64
     public var speedBytesPerSecond: UInt64
-    public var segments: [SegmentModel]
     public var errorMessage: String?
 
     public init(
         id: UInt64, title: String, host: String? = nil, status: DownloadStatus,
         totalBytes: UInt64? = nil, downloadedBytes: UInt64 = 0, speedBytesPerSecond: UInt64 = 0,
-        segments: [SegmentModel] = [], errorMessage: String? = nil
+        errorMessage: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -29,7 +28,6 @@ public struct DownloadCardModel: Identifiable, Equatable, Sendable {
         self.totalBytes = totalBytes
         self.downloadedBytes = downloadedBytes
         self.speedBytesPerSecond = speedBytesPerSecond
-        self.segments = segments
         self.errorMessage = errorMessage
     }
 

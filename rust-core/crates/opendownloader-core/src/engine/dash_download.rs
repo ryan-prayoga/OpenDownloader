@@ -51,6 +51,7 @@ impl Engine {
     }
 
     pub(super) async fn download_dash(&self, job: HlsJob, progress: Arc<Progress>, cancel: CancellationToken) -> Result<Outcome> {
+        progress.set_resumable(true); // potongan yang sudah terunduh disimpan saat dijeda
         let HlsJob { request, dest_key, headers, expected_sha256 } = job;
         let dest = request.dest.clone();
         progress.set_total(None);

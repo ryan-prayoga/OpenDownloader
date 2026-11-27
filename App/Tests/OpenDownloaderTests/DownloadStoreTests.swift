@@ -189,17 +189,6 @@ struct DownloadStoreTests {
         #expect(store.items[0].snapshot.errorMessage == "boom")
     }
 
-    @Test("speed history grows per refresh and is capped")
-    func speedHistory() {
-        let (store, engine) = makeStore()
-        store.add(urlString: "https://x.com/a.bin")
-        engine.update(1, speed: 7)
-        for _ in 0..<(DownloadStore.historyLength + 10) { store.refresh() }
-        #expect(store.items[0].speedHistory.count == DownloadStore.historyLength)
-        #expect(store.items[0].speedHistory.last == 7)
-        #expect(store.globalSpeedHistory.count == DownloadStore.historyLength)
-    }
-
     @Test("active count and total speed only include downloading items")
     func totals() {
         let (store, engine) = makeStore()
@@ -246,6 +235,32 @@ struct DownloadStoreTests {
         engine.failPause = EngineError.InvalidState(message: "cannot pause now")
         store.pause(1)
         #expect(store.lastError == "cannot pause now")
+    }
+
+    // MARK: jendela saat selesai
+
+    @Test("showing the window on completion follows the setting until a download is changed on its own")
+    func completionWindowChoice() {
+        let (store, _) = makeStore()
+        store.add(urlString: "https://x.com/a.bin")
+        store.add(urlString: "https://x.com/b.bin")
+        #expect(store.showsCompletionWindow(1) && store.showsCompletionWindow(2))
+
+        store.setShowsCompletionWindow(false, for: 1)
+        #expect(!store.showsCompletionWindow(1) && store.showsCompletionWindow(2))
+
+        store.showCompletionWindowByDefault = false
+        #expect(!store.showsCompletionWindow(2))
+        store.setShowsCompletionWindow(true, for: 1)
+        #expect(store.showsCompletionWindow(1))
+    }
+
+    @Test("the setting is on unless the user turned it off")
+    func completionWindowSetting() {
+        let defaults = UserDefaults(suiteName: "odl-complete-\(UUID().uuidString)")!
+        #expect(AppSettings(defaults: defaults).showCompletionWindow)
+        defaults.set(false, forKey: AppSettings.showCompletionWindowKey)
+        #expect(!AppSettings(defaults: defaults).showCompletionWindow)
     }
 
     // MARK: hapus
@@ -462,13 +477,12 @@ struct DownloadStoreTests {
 
     // MARK: pemetaan ke kartu
 
-    @Test("card model carries state, bytes, and segments")
+    @Test("card model carries state and bytes")
     func cardModel() {
         let (store, engine) = makeStore()
         store.add(urlString: "https://x.com/a.bin")
         engine.update(
-            1, state: .paused, downloaded: 30, total: .some(100), speed: 0,
-            segments: [SegmentSnapshot(startByte: 0, lengthBytes: 50, doneBytes: 30), SegmentSnapshot(startByte: 50, lengthBytes: 50, doneBytes: 0)])
+            1, state: .paused, downloaded: 30, total: .some(100), speed: 0)
         store.refresh()
         let card = store.items[0].cardModel
         #expect(card.id == 1)
@@ -477,6 +491,5 @@ struct DownloadStoreTests {
         #expect(card.status == .paused)
         #expect(card.totalBytes == 100)
         #expect(card.downloadedBytes == 30)
-        #expect(card.segments == [SegmentModel(start: 0, length: 50, done: 30), SegmentModel(start: 50, length: 50, done: 0)])
     }
 }

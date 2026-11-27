@@ -9,6 +9,8 @@ struct AppSettings {
     static let finishActionKey = "finishAction"
     static let maxVideoHeightKey = "maxVideoHeight"
     static let automaticUpdateChecksKey = "automaticUpdateChecks"
+    static let showCompletionWindowKey = "showCompletionWindow"
+    static let sortIntoCategoryFoldersKey = "sortIntoCategoryFolders"
 
     static let defaultConnections = 8
     static let connectionRange = 1...32
@@ -34,6 +36,16 @@ struct AppSettings {
 
     var notificationsEnabled: Bool {
         defaults.object(forKey: Self.notificationsKey) as? Bool ?? true
+    }
+
+    /// Bawaan untuk "tampilkan jendela saat unduhan selesai"; bisa diubah per unduhan.
+    var showCompletionWindow: Bool {
+        defaults.object(forKey: Self.showCompletionWindowKey) as? Bool ?? true
+    }
+
+    /// Simpan tiap unduhan ke folder kategorinya (Video, Audio, ...) di dalam folder unduhan.
+    var sortIntoCategoryFolders: Bool {
+        defaults.object(forKey: Self.sortIntoCategoryFoldersKey) as? Bool ?? true
     }
 
     var automaticUpdateChecks: Bool {

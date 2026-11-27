@@ -292,6 +292,7 @@ impl Engine {
         progress: Arc<Progress>,
         cancel: CancellationToken,
     ) -> Result<Outcome> {
+        progress.set_resumable(true); // potongan yang sudah terunduh disimpan saat dijeda
         let HlsJob { request, dest_key, headers, expected_sha256 } = job;
         let dest = request.dest.clone();
         progress.set_total(None);
@@ -537,7 +538,7 @@ impl Engine {
             dest_key,
             headers,
             expected_sha256,
-            info: ProbeInfo { final_url: url.to_owned(), total: None, accepts_ranges: false, validator: None, content_type: None },
+            info: ProbeInfo { final_url: url.to_owned(), total: None, accepts_ranges: false, validator: None, content_type: None, is_web_page: false },
         };
         let file = Arc::new(std::fs::OpenOptions::new().read(true).write(true).open(&part)?);
         let outcome = self.finalize(&job, &file, &part, None, None).await?;

@@ -356,3 +356,31 @@ test("buildListMessage omits empty cookies", () => {
   assert.deepEqual(buildListMessage({ url: "https://youtu.be/x" }), { action: "LIST_FORMATS", payload: { url: "https://youtu.be/x" } });
   assert.equal(buildListMessage({ url: "https://youtu.be/x", cookies: "a=1" }).payload.cookies, "a=1");
 });
+
+// ---- alamat yang diserahkan ke app
+
+import { createReplayGuard, downloadUrl } from "../lib/rules.js";
+
+test("the app gets the URL after redirects, falling back to the original", () => {
+  assert.equal(downloadUrl({ url: "https://x.com/get", finalUrl: "https://cdn.x.com/a.ipa?t=1" }), "https://cdn.x.com/a.ipa?t=1");
+  for (const finalUrl of [undefined, "", "blob:https://x.com/1", "data:text/plain,a"]) {
+    assert.equal(downloadUrl({ url: "https://x.com/a.zip", finalUrl }), "https://x.com/a.zip", String(finalUrl));
+  }
+});
+
+test("a download that came from a POST cannot be replayed by the app", () => {
+  const guard = createReplayGuard();
+  guard.note({ method: "POST", url: "https://x.com/dl" });
+  guard.note({ method: "GET", url: "https://x.com/other" });
+  assert.equal(guard.canReplay("https://x.com/dl"), false);
+  assert.equal(guard.canReplay("https://x.com/other"), true);
+  // GET sesudahnya ke alamat yang sama (mis. redirect 303) bisa diulang.
+  guard.note({ method: "GET", url: "https://x.com/dl" });
+  assert.equal(guard.canReplay("https://x.com/dl"), true);
+});
+
+test("the replay guard stays bounded, forgetting the oldest first", () => {
+  const guard = createReplayGuard(3);
+  for (let i = 0; i < 5; i += 1) guard.note({ method: "POST", url: `https://x.com/${i}` });
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => guard.canReplay(`https://x.com/${i}`)), [true, true, false, false, false]);
+});

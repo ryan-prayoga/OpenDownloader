@@ -33,10 +33,33 @@ final class DownloadWindowPresenter {
     /// Unduhan yang jendelanya baru diminta dan belum muncul.
     private var pending: Set<UInt64> = []
 
+    private struct WeakWindow {
+        weak var window: NSWindow?
+    }
+
+    private var windows: [UInt64: WeakWindow] = [:]
+
+    /// Unduhan selesai: munculkan jendelanya (juga kalau disembunyikan), atau tutup kalau tidak diminta.
+    func completed(_ id: UInt64, show: Bool) {
+        if show {
+            present(id)
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.windows[id]?.window?.close() }
+        }
+    }
+
     /// Ditunda ke putaran run loop berikutnya supaya pemanggil (balasan ke native host) tidak menunggu.
     func present(_ id: UInt64) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            // Sudah terbuka (mungkin diminimalkan): cukup dibawa ke depan.
+            if let window = windows[id]?.window, window.isVisible || window.isMiniaturized {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                window.deminiaturize(nil)
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+                return
+            }
             guard let openWindow else {
                 waiting.append(id)
                 return
@@ -51,6 +74,7 @@ final class DownloadWindowPresenter {
 
     /// Dipanggil view jendela begitu terpasang di `NSWindow`.
     func windowAppeared(_ window: NSWindow, for id: UInt64) {
+        windows[id] = WeakWindow(window: window)
         guard pending.remove(id) != nil else { return }
         // Setelah SwiftUI selesai menata jendela baru.
         DispatchQueue.main.async {

@@ -7,6 +7,7 @@ A download manager for macOS: a Rust engine, a SwiftUI app, and an extension for
 - Segmented, resumable downloads for ordinary files; HLS and DASH streams.
 - YouTube and other video sites through [yt-dlp](https://github.com/yt-dlp/yt-dlp), with the real quality list per video and audio-only (M4A, MP3).
 - Browser extension (Chrome, Brave, Edge, Chromium): takes over downloads and shows a download button on videos.
+- New downloads are sorted into folders by type (Video, Audio, Compressed, Programs, Documents, Other); this can be turned off.
 - A small window per download, a menu bar item, scheduling, and delete with confirmation (optionally moving files to the Trash).
 
 ## Requirements

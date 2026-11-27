@@ -39,6 +39,9 @@ pub enum Error {
     #[error("instance OpenDownloader lain sudah memakai soket IPC")]
     IpcAlreadyRunning,
 
+    #[error("server mengirim halaman web, bukan berkasnya. Tautannya mungkin sekali pakai, kedaluwarsa, atau butuh login; unduh lewat browser")]
+    WebPage,
+
     #[error("isi berkas di server berubah selama unduhan")]
     RemoteChanged,
 

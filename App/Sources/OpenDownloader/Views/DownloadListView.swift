@@ -38,6 +38,7 @@ struct DownloadListView: View {
                             model: item.cardModel, actions: actions(for: item),
                             isSelected: store.selectedItemID == item.id
                         )
+                        .onTapGesture(count: 2) { ui.showDownloadWindow(item.id) }
                         .onTapGesture { store.selectedItemID = item.id }
                         .contextMenu { contextMenu(for: item) }
                         .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
@@ -89,7 +90,7 @@ struct DownloadListView: View {
         let shown = store.visibleItems.count
         let noun = shown == 1 ? "download" : "downloads"
         guard store.activeCount > 0 else { return "\(shown) \(noun)" }
-        return "\(shown) \(noun) • \(store.activeCount) active • \(Formatting.speed(store.totalSpeed))"
+        return "\(shown) \(noun) • \(store.activeCount) active"
     }
 
     // MARK: Toolbar
@@ -133,6 +134,7 @@ struct DownloadListView: View {
     /// Menu klik kanan pada kartu. Semua pilihan hapus lewat konfirmasi.
     @ViewBuilder
     private func contextMenu(for item: DownloadItem) -> some View {
+        Button("Show Download Window") { ui.showDownloadWindow(item.id) }
         Button("Show in Finder") { FileActions.reveal(item.destination) }
         Divider()
         Button("Delete…", role: .destructive) { askToDelete(item) }

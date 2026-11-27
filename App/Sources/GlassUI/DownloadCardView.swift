@@ -24,7 +24,7 @@ public struct DownloadCardActions {
     }
 }
 
-/// Kartu kaca untuk satu unduhan: ikon, nama, bar segmen, kecepatan, keterangan, dan aksi.
+/// Kartu kaca untuk satu unduhan: ikon, nama, bar progres, kecepatan, keterangan, dan aksi.
 public struct DownloadCardView: View {
     private let model: DownloadCardModel
     private let actions: DownloadCardActions
@@ -82,15 +82,6 @@ public struct DownloadCardView: View {
                 .font(.headline)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if model.segments.count > 1 {
-                Text("\(model.segments.count)×")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(.primary.opacity(0.08), in: Capsule())
-                    .foregroundStyle(.secondary)
-                    .help("\(model.segments.count) parallel connections")
-            }
             Spacer(minLength: GlassMetrics.grid)
             if model.status == .downloading {
                 Text(Formatting.speed(model.speedBytesPerSecond))
@@ -105,8 +96,7 @@ public struct DownloadCardView: View {
 
     private var progress: some View {
         HStack(spacing: 12) {
-            SegmentBarView(
-                segments: model.segments, total: model.totalBytes, fraction: model.fraction, status: model.status)
+            ProgressBarView(fraction: model.fraction, status: model.status)
             if let fraction = model.fraction {
                 Text(model.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
                     .font(.caption)

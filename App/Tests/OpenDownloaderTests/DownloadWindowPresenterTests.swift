@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -24,6 +25,30 @@ struct DownloadWindowPresenterTests {
         presenter.present(9)
         try await settle()
         #expect(opened == [7, 8, 9])
+    }
+
+    private final class RecordingWindow: NSWindow {
+        var closed = 0
+        override func close() { closed += 1 }
+    }
+
+    @Test("on completion the window is brought up only when asked, otherwise it is closed")
+    func completion() async throws {
+        let presenter = DownloadWindowPresenter()
+        var opened: [UInt64?] = []
+        presenter.openWindow = { opened.append($0.liveDownloadID) }
+
+        let window = RecordingWindow()
+        presenter.windowAppeared(window, for: 1)
+        presenter.completed(1, show: false)
+        try await settle()
+        #expect(window.closed == 1 && opened.isEmpty)
+
+        // Disembunyikan lebih dulu (tidak ada jendela terdaftar): tetap dibuka lagi kalau diminta.
+        presenter.completed(2, show: true)
+        presenter.completed(3, show: false)
+        try await settle()
+        #expect(opened == [2])
     }
 
     @Test("a window restored from an earlier launch points at no download, although IDs are reused")

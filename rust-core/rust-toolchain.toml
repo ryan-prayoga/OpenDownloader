@@ -1,0 +1,5 @@
+# Dikunci supaya CI dan mesin pengembang memakai compiler dan lint yang sama.
+# Naikkan versinya dengan sengaja, bersama perbaikan peringatan barunya.
+[toolchain]
+channel = "1.90.0"
+components = ["clippy"]

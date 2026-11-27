@@ -1,7 +1,7 @@
 import GlassUI
 import SwiftUI
 
-/// Panel kanan: rincian koneksi, grafik kecepatan, dan informasi berkas untuk unduhan terpilih.
+/// Panel kanan: informasi berkas untuk unduhan terpilih.
 struct InspectorView: View {
     let item: DownloadItem?
 
@@ -17,20 +17,15 @@ struct InspectorView: View {
                         }
                     }
 
-                    section("Speed") {
-                        SpeedGaugeView(samples: item.speedHistory, current: item.snapshot.speedBytesPerSec)
-                    }
-
-                    section("Connections") {
-                        SegmentGraphView(segments: item.cardModel.segments, status: item.cardModel.status)
-                    }
-
                     section("Details") {
                         VStack(alignment: .leading, spacing: 8) {
                             detail("Source", item.url.host(percentEncoded: false) ?? "—")
                             detail("Category", item.category.title)
                             detail("Size", item.snapshot.totalBytes.map { Formatting.bytes($0) } ?? "Unknown")
                             detail("Received", Formatting.bytes(item.snapshot.downloadedBytes))
+                            if item.snapshot.state != .completed {
+                                detail("Resume", item.snapshot.resumable.map { $0 ? "Supported" : "Not supported" } ?? "Checking…")
+                            }
                             detail("Location", item.destination.deletingLastPathComponent().path)
                         }
                     }

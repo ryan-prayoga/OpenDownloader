@@ -16,6 +16,8 @@ pub struct ProbeInfo {
     pub validator: Option<String>,
     /// Header `Content-Type` apa adanya (untuk mengenali playlist HLS tanpa ekstensi).
     pub content_type: Option<String>,
+    /// Balasan adalah halaman web (lihat `is_web_page`), bukan berkas yang dikirim untuk disimpan.
+    pub is_web_page: bool,
 }
 
 /// Kirim `GET Range: bytes=0-0` dan simpulkan kemampuan server. Body tidak dibaca.
@@ -42,6 +44,7 @@ pub async fn probe(client: &reqwest::Client, url: &str, headers: &RequestHeaders
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let page = is_web_page(response.headers());
     let content_length = response
         .headers()
         .get(CONTENT_LENGTH)
@@ -71,7 +74,20 @@ pub async fn probe(client: &reqwest::Client, url: &str, headers: &RequestHeaders
         code => return Err(Error::HttpStatus(code)),
     };
 
-    Ok(ProbeInfo { final_url, total, accepts_ranges, validator, content_type })
+    Ok(ProbeInfo { final_url, total, accepts_ranges, validator, content_type, is_web_page: page })
+}
+
+/// HTML yang tidak dikirim sebagai lampiran. Server membalasnya (sering dengan status 200) saat
+/// tautan unduhan sudah kedaluwarsa, hanya sekali pakai, atau butuh klik/login di browser.
+pub fn is_web_page(headers: &reqwest::header::HeaderMap) -> bool {
+    use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+
+    let first_token = |name| {
+        let value = headers.get(name)?.to_str().ok()?;
+        Some(value.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+    };
+    matches!(first_token(CONTENT_TYPE).as_deref(), Some("text/html" | "application/xhtml+xml"))
+        && first_token(CONTENT_DISPOSITION).as_deref() != Some("attachment")
 }
 
 /// ETag kuat (bukan `W/...`), atau Last-Modified kalau tidak ada.
@@ -137,6 +153,24 @@ fn parse_digits(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_html_that_is_not_sent_as_an_attachment() {
+        let headers = |content_type: &str, disposition: Option<&str>| {
+            let mut map = reqwest::header::HeaderMap::new();
+            map.insert(reqwest::header::CONTENT_TYPE, content_type.parse().unwrap());
+            if let Some(value) = disposition {
+                map.insert(reqwest::header::CONTENT_DISPOSITION, value.parse().unwrap());
+            }
+            map
+        };
+        assert!(is_web_page(&headers("text/html", None)));
+        assert!(is_web_page(&headers("Text/HTML ; charset=utf-8", Some("inline"))));
+        assert!(!is_web_page(&headers("text/html", Some("attachment; filename=a.ipa"))));
+        assert!(!is_web_page(&headers("text/html", Some("ATTACHMENT"))));
+        assert!(!is_web_page(&headers("application/octet-stream", None)));
+        assert!(!is_web_page(&reqwest::header::HeaderMap::new()));
+    }
 
     #[test]
     fn parses_probe_response() {

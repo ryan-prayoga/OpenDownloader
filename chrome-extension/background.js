@@ -5,7 +5,8 @@
 // Kalau host atau app tidak bisa dihubungi, unduhan dibiarkan lanjut di Chrome (tidak pernah hilang).
 
 import {
-  DEFAULT_SETTINGS, HOST_NAME, addMedia, buildAddMessage, buildListMessage, classifyMedia, cookieHeader, describeHostError,
+  DEFAULT_SETTINGS, HOST_NAME, addMedia, buildAddMessage, buildListMessage, classifyMedia, cookieHeader, createReplayGuard,
+  describeHostError, downloadUrl,
   headerValue, isPageUrl, mediaFileName, parseQualities, responseSize, shouldIntercept, withPageEntry,
 } from "./lib/rules.js";
 
@@ -64,11 +65,21 @@ function flash(text, color, tabId) {
 
 // ---------------------------------------------------------------- unduhan
 
+const replayGuard = createReplayGuard();
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    replayGuard.note(details);
+  },
+  { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "xmlhttprequest", "other"] },
+);
+
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   (async () => {
     if (!shouldIntercept(item, await loadSettings())) return suggest();
+    const url = downloadUrl(item);
+    if (!replayGuard.canReplay(url)) return suggest();
 
-    const result = await handOff({ url: item.url, filename: item.filename, referrer: item.referrer, incognito: item.incognito });
+    const result = await handOff({ url, filename: item.filename, referrer: item.referrer, incognito: item.incognito });
     if (!result.ok) {
       console.warn("[OpenDownloader] gagal mengalihkan, Chrome yang mengunduh:", result.error ?? result.reply?.error);
       flash("!", "#c62828");

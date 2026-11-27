@@ -11,7 +11,7 @@
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering, AtomicU8};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -115,6 +115,8 @@ pub struct Progress {
     total_known: AtomicBool,
     downloaded: AtomicU64,
     segments: std::sync::Mutex<Option<SegmentSource>>,
+    /// 0 belum diketahui, 1 bisa dilanjutkan, 2 tidak.
+    resumable: AtomicU8,
     final_path: std::sync::Mutex<Option<PathBuf>>,
 }
 
@@ -154,6 +156,20 @@ impl Progress {
                 })
                 .collect(),
         }
+    }
+
+    /// Apakah jeda lalu lanjut meneruskan data yang sudah ada. `Some(false)` berarti mengulang
+    /// dari awal; `None` sebelum server diperiksa.
+    pub fn resumable(&self) -> Option<bool> {
+        match self.resumable.load(Ordering::Acquire) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    fn set_resumable(&self, resumable: bool) {
+        self.resumable.store(if resumable { 1 } else { 2 }, Ordering::Release);
     }
 
     fn set_segments(&self, ranges: Vec<SegmentRange>, done: Arc<Vec<AtomicU64>>) {
@@ -237,6 +253,15 @@ pub struct Engine {
     client: reqwest::Client,
 }
 
+/// `true` kalau nama tujuan memang untuk sebuah halaman: berekstensi halaman web, atau tanpa
+/// ekstensi (tidak ada jenis berkas yang dijanjikan).
+fn expects_web_page(dest: &Path) -> bool {
+    const PAGE_EXTENSIONS: [&str; 8] = ["html", "htm", "xhtml", "shtml", "php", "asp", "aspx", "jsp"];
+    dest.extension()
+        .and_then(|e| e.to_str())
+        .is_none_or(|ext| PAGE_EXTENSIONS.iter().any(|page| ext.eq_ignore_ascii_case(page)))
+}
+
 impl Engine {
     /// Batas tinggi video untuk `request`: milik permintaan, kalau tidak bawaan engine.
     fn max_height_for(&self, request: &DownloadRequest) -> Option<u64> {
@@ -284,6 +309,10 @@ impl Engine {
         }
         if info.content_type.as_deref().is_some_and(crate::dash::is_dash_content_type) {
             return self.download_dash(hls_download::HlsJob::new(request, dest_key, headers, expected_sha256), progress, cancel).await;
+        }
+        // Tanpa ini halaman galat berstatus 200 tersimpan sebagai `.ipa`/`.zip` dan dianggap selesai.
+        if info.is_web_page && !expects_web_page(&request.dest) {
+            return Err(Error::WebPage);
         }
         let job = Job {
             url: request.url,
@@ -335,6 +364,8 @@ impl Engine {
         cancel: CancellationToken,
     ) -> Result<Outcome> {
         let part = part_path(&job.dest);
+        // Sama dengan syarat di `prepare_segments`: tanpa validator, lanjut mengulang dari awal.
+        progress.set_resumable(job.info.validator.is_some());
         let (record, file) = {
             let (store, cfg, part) = (Arc::clone(&self.store), self.cfg.clone(), part.clone());
             let prepared = (job.url.clone(), job.dest_key.clone(), job.info.validator.clone());
@@ -447,6 +478,7 @@ impl Engine {
     async fn download_stream(&self, job: &Job, progress: Arc<Progress>, cancel: CancellationToken) -> Result<Outcome> {
         let part = part_path(&job.dest);
         let total = job.info.total;
+        progress.set_resumable(false);
         self.store.delete_by_dest(&job.dest_key)?;
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&part)?;
         if let Some(t) = total {
@@ -511,6 +543,9 @@ impl Engine {
         };
         if response.status().as_u16() != 200 {
             return Err(Error::HttpStatus(response.status().as_u16()));
+        }
+        if crate::probe::is_web_page(response.headers()) && !expects_web_page(&job.dest) {
+            return Err(Error::WebPage);
         }
 
         let mut stream = std::pin::pin!(response.bytes_stream());
