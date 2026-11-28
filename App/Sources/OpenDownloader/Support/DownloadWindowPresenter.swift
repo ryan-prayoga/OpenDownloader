@@ -76,9 +76,19 @@ final class DownloadWindowPresenter {
         windows[id] = WeakWindow(window: window)
         guard pending.remove(id) != nil else { return }
         // Setelah SwiftUI selesai menata jendela baru.
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            self?.moveAside(window)
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
+        }
+    }
+
+    /// Pindahkan jendela baru supaya tidak menutupi jendela unduhan lain yang sedang tampil.
+    private func moveAside(_ window: NSWindow) {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        let others = windows.values.compactMap(\.window).filter { $0 !== window && $0.isVisible }.map(\.frame)
+        if let origin = WindowPlacement.freeOrigin(for: window.frame, avoiding: others, in: screen.visibleFrame) {
+            window.setFrameOrigin(origin)
         }
     }
 }
