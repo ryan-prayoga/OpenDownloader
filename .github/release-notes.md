@@ -1,9 +1,11 @@
 ## Highlights
 
-- A dark, subtly raised Dock icon and a matching macOS menu bar symbol.
-- Downloads can be sorted into folders by file type.
-- Simpler progress displays and per-download controls for keeping the download window open after completion.
-- The browser extension uses the final URL after redirects and leaves POST downloads in the browser. The app reports an error when a file link returns a web page.
+- OpenDownloader now lives in the menu bar and has no Dock icon. To show the main window, click the menu bar icon and choose **Open Window**.
+- When installed in Applications, it adds itself to Login Items once so it starts when you log in. You can turn this off in **System Settings > General > Login Items**.
+- Completed downloads stay in the list after the app is restarted or updated. Downloads completed in earlier versions were not saved, so they do not appear.
+- Completed downloads are shown as compact rows with full file names.
+- New file icons show the type and format, such as MKV or PDF.
+- Gradient backgrounds in the app and the disk image are now flat colors.
 
 ## Install
 
