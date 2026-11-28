@@ -92,6 +92,20 @@ export function describeEntry(entry) {
   return Number.isFinite(entry.size) ? `${label} · ${formatSize(entry.size)}` : label;
 }
 
+/**
+ * Naruh `host` di top layer browser (di atas semua elemen, berapa pun `z-index`-nya). Di antara
+ * elemen top layer yang terakhir tampil menang, jadi kalau `point` (titik pada tombol) tertutup,
+ * tombol ditampilkan ulang. Tanpa dukungan popover, `z-index` saja yang berlaku.
+ */
+export function keepOnTop(host, point, doc) {
+  if (!host.showPopover) return;
+  if (host.matches(":popover-open")) {
+    if (doc.elementFromPoint(point.x, point.y) === host) return;
+    host.hidePopover();
+  }
+  host.showPopover();
+}
+
 // ---------------------------------------------------------------- UI
 
 const HOST_TAG = "opendownloader-overlay";
@@ -124,6 +138,7 @@ const STYLE = `
 
 function createUi(onPick, loadQualities, onDismiss) {
   const host = document.createElement(HOST_TAG);
+  host.popover = "manual";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML = `<style>${STYLE}</style><div class="bar"><button class="pill" type="button"><span aria-hidden="true">⬇</span><span class="label">Download</span></button><button class="dismiss" type="button" title="Hide on this video" aria-label="Hide download button">✕</button></div><div class="menu" hidden></div>`;
   const pill = root.querySelector(".pill");
@@ -131,7 +146,7 @@ function createUi(onPick, loadQualities, onDismiss) {
   const menu = root.querySelector(".menu");
   let entries = [];
   let media = [];
-  root.querySelector(".dismiss").addEventListener("click", () => onDismiss());
+  root.querySelector(".dismiss").odActivate = () => onDismiss();
   // Per URL halaman. Hasil kosong tidak disimpan, jadi membuka menu lagi mencoba ulang.
   const qualities = new Map();
   const loading = new Set();
@@ -156,7 +171,7 @@ function createUi(onPick, loadQualities, onDismiss) {
       const kind = document.createElement("span");
       kind.textContent = describeEntry(entry);
       item.append(kind);
-      item.addEventListener("click", () => pick(entry));
+      item.odActivate = () => pick(entry);
       menu.append(item);
     }
   }
@@ -203,11 +218,11 @@ function createUi(onPick, loadQualities, onDismiss) {
     flash(ok ? "Sent ✓" : "Failed", ok ? "ok" : "bad");
   }
 
-  pill.addEventListener("click", () => {
+  pill.odActivate = () => {
     if (entries.length === 1) return pick(entries[0]);
     menu.hidden = !menu.hidden;
     if (!menu.hidden) requestQualities();
-  });
+  };
 
   return {
     host,
@@ -271,6 +286,10 @@ export function startOverlay() {
       overHost = false;
       hide();
     });
+    // Diisi content.js; klik pada tombol hanya sampai lewat sana.
+    const shield = globalThis.opendownloaderShield;
+    shield.host = ui.host;
+    shield.activate = (path) => path.find((node) => node.odActivate)?.odActivate();
     ui.host.addEventListener("mouseenter", () => {
       overHost = true;
       clearTimeout(hideTimer);
@@ -294,6 +313,7 @@ export function startOverlay() {
     const { left, top } = pillPosition(rect, viewport(), { width: ui.width, height: PILL.height });
     ui.host.style.left = `${left}px`;
     ui.host.style.top = `${top}px`;
+    keepOnTop(ui.host, { x: left + ui.width / 2, y: top + PILL.height / 2 }, document);
   }
 
   function hide() {
@@ -302,6 +322,7 @@ export function startOverlay() {
     if (ui) {
       ui.close();
       delete ui.host.dataset.open;
+      if (ui.host.matches(":popover-open")) ui.host.hidePopover();
     }
   }
 

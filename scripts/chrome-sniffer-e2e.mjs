@@ -171,7 +171,11 @@ try {
       const items = await evaluate(page, "[...document.querySelector('opendownloader-overlay').shadowRoot.querySelectorAll('.menu button')].map((b) => b.textContent)");
       check(items.join("|") === "Best quality|Audio only · M4A|Audio only · MP3", "menu overlay berisi video, M4A, dan MP3", items);
     } else {
-      await evaluate(page, "document.querySelector('opendownloader-overlay').shadowRoot.querySelector('.pill').click()");
+      // Harus klik asli: perisai klik menolak `.click()` buatan skrip halaman.
+      const pill = await evaluate(page, "(() => { const r = document.querySelector('opendownloader-overlay').shadowRoot.querySelector('.pill').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { type, x: pill.x, y: pill.y, button: "left", clickCount: 1 }, page);
+      }
       let sent = null;
       for (let i = 0; i < 20 && sent?.label !== "Sent ✓"; i += 1) {
         await sleep(250);
