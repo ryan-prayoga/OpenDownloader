@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use reqwest::header::ACCEPT_ENCODING;
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, RANGE};
 use sha2::{Digest, Sha256};
 use tokio::task::{spawn_blocking, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -23,10 +23,12 @@ use crate::crypto::decrypt_aes128_cbc;
 use crate::error::{Error, Result};
 use crate::hls::{self, HlsSegment, MediaPlan, Parsed};
 use crate::http::RequestHeaders;
-use crate::probe::ProbeInfo;
+use crate::probe::{parse_content_range, ProbeInfo};
 
 pub(super) const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_KEY_BYTES: usize = 1024;
+/// Batas permintaan lanjutan untuk satu respons yang dipotong-potong server (206).
+const MAX_PARTS_PER_RESPONSE: usize = 1024;
 pub(super) const MAX_SEGMENT_BYTES: usize = 256 * 1024 * 1024;
 
 /// Permintaan unduhan stream (HLS atau DASH) yang sudah divalidasi.
@@ -98,6 +100,65 @@ pub(super) struct Fetched {
     pub(super) body: Vec<u8>,
 }
 
+/// Satu GET utuh. Sebagian CDN membalas 206 walau `Range` tidak diminta, dan isinya bisa seluruh
+/// berkas atau hanya potongan awal; potongan diteruskan dengan `Range` sampai ukurannya lengkap.
+async fn fetch_whole(client: &reqwest::Client, url: &Url, headers: &RequestHeaders, max_bytes: usize) -> Result<Fetched> {
+    let invalid = |what: &str| Error::InvalidResponse(format!("respons HLS: {what}"));
+    let mut body = Vec::new();
+    let mut expected_total = None;
+    for _ in 0..MAX_PARTS_PER_RESPONSE {
+        let offset = body.len() as u64;
+        let mut request = headers.apply(client.get(url.clone())).header(ACCEPT_ENCODING, "identity");
+        if offset > 0 {
+            request = request.header(RANGE, format!("bytes={offset}-"));
+        }
+        let response = request.send().await.map_err(Error::from_reqwest)?;
+        let part = match response.status().as_u16() {
+            // 200 selalu berisi seluruh berkas, juga kalau `Range` lanjutan diabaikan.
+            200 => {
+                body.clear();
+                None
+            }
+            206 => {
+                let range = response
+                    .headers()
+                    .get(CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(parse_content_range)
+                    .ok_or_else(|| invalid("Content-Range pada 206 tidak valid"))?;
+                let total = range.total.ok_or_else(|| invalid("206 tanpa ukuran penuh"))?;
+                if range.start != offset || expected_total.is_some_and(|t| t != total) {
+                    return Err(invalid("potongan 206 tidak menyambung"));
+                }
+                expected_total = Some(total);
+                Some((range.end - range.start + 1, total))
+            }
+            code => return Err(Error::HttpStatus(code)),
+        };
+        let final_url = response.url().clone();
+        let before = body.len();
+        let mut stream = std::pin::pin!(response.bytes_stream());
+        while let Some(chunk) = stream.next().await {
+            body.extend_from_slice(&chunk.map_err(Error::from_reqwest)?);
+            if body.len() > max_bytes {
+                return Err(invalid("melebihi batas ukuran"));
+            }
+        }
+        match part {
+            None => return Ok(Fetched { final_url, body }),
+            Some((len, total)) => {
+                if (body.len() - before) as u64 != len {
+                    return Err(invalid("isi 206 tidak sepanjang Content-Range"));
+                }
+                if body.len() as u64 == total {
+                    return Ok(Fetched { final_url, body });
+                }
+            }
+        }
+    }
+    Err(invalid("terlalu banyak potongan 206"))
+}
+
 /// GET dengan retry untuk kegagalan sementara. `Ok(None)` = dibatalkan.
 pub(super) async fn fetch_bytes(
     client: &reqwest::Client,
@@ -110,29 +171,8 @@ pub(super) async fn fetch_bytes(
 ) -> Result<Option<Fetched>> {
     let mut failures = 0u32;
     loop {
-        let attempt = async {
-            let response = headers
-                .apply(client.get(url.clone()))
-                .header(ACCEPT_ENCODING, "identity")
-                .send()
-                .await
-                .map_err(Error::from_reqwest)?;
-            if response.status().as_u16() != 200 {
-                return Err(Error::HttpStatus(response.status().as_u16()));
-            }
-            let final_url = response.url().clone();
-            let mut body = Vec::new();
-            let mut stream = std::pin::pin!(response.bytes_stream());
-            while let Some(chunk) = stream.next().await {
-                body.extend_from_slice(&chunk.map_err(Error::from_reqwest)?);
-                if body.len() > max_bytes {
-                    return Err(Error::InvalidResponse("respons HLS melebihi batas ukuran".to_owned()));
-                }
-            }
-            Ok(Fetched { final_url, body })
-        };
         let outcome = tokio::select! {
-            r = attempt => r,
+            r = fetch_whole(client, url, headers, max_bytes) => r,
             _ = cancel.cancelled() => return Ok(None),
         };
         match outcome {

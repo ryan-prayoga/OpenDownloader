@@ -11,7 +11,7 @@ use opendownloader_core::checksum::sha256_file;
 use opendownloader_core::engine::{parts_dir, DownloadRequest, Engine, EngineConfig, Outcome, Progress};
 use opendownloader_core::error::Error;
 use opendownloader_core::storage::Store;
-use support::{ServerConfig, TestServer};
+use support::{OnRange, Partial, ServerConfig, TestServer};
 use tokio_util::sync::CancellationToken;
 
 const NO_FFMPEG: &str = "/nonexistent/ffmpeg";
@@ -268,6 +268,67 @@ async fn a_segment_that_keeps_failing_fails_the_download_but_keeps_finished_segm
     assert!(matches!(result.unwrap_err(), Error::HttpStatus(503)));
     assert!(!h.dest("f.mp4").exists());
     assert!(parts_dir(&h.dest("f.mp4")).join("000000.seg").exists(), "segmen yang selesai disimpan untuk resume");
+}
+
+// ---------------------------------------------------------------- balasan 206
+
+/// Dua segmen fMP4; `b.m4s` selalu dibalas 206.
+fn partial_server(cap: usize, on_range: OnRange) -> (ServerConfig, Vec<u8>) {
+    let (a, b) = (fmp4_fragment(3), fmp4_fragment(5));
+    let mut cfg = ServerConfig::new(vec![])
+        .with_route("/p/index.m3u8", vod(&["a.m4s", "b.m4s"], ""), M3U8)
+        .with_route("/p/a.m4s", a.clone(), "video/mp4")
+        .with_route("/p/b.m4s", b.clone(), "video/mp4");
+    cfg.partial.insert("/p/b.m4s".to_owned(), Partial { cap, on_range });
+    (cfg, concat(&[&a, &b]))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unrequested_206_that_covers_the_whole_segment_is_accepted() {
+    let (cfg, expected) = partial_server(usize::MAX, OnRange::Honor);
+    let h = Harness::new(cfg).await;
+
+    let (result, _) = h.run(h.request("/p/index.m3u8", "p.mp4")).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(read(&h.dest("p.mp4")) == expected);
+    assert_eq!(h.hits("/p/b.m4s"), 1, "sudah lengkap: tidak perlu diminta lagi");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_truncated_206_is_continued_with_range_requests_until_complete() {
+    let (cfg, expected) = partial_server(15_000, OnRange::Honor);
+    let h = Harness::new(cfg).await;
+
+    let (result, _) = h.run(h.request("/p/index.m3u8", "p.mp4")).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(read(&h.dest("p.mp4")) == expected, "berkas tidak boleh bolong");
+    let ranges: Vec<Option<String>> = h.server.requests().into_iter().filter(|r| r.path == "/p/b.m4s").map(|r| r.range).collect();
+    assert_eq!(ranges, [None, Some("bytes=15000-".to_owned()), Some("bytes=30000-".to_owned())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_200_answer_to_the_continuation_replaces_the_partial_data() {
+    let (cfg, expected) = partial_server(15_000, OnRange::FullBody);
+    let h = Harness::new(cfg).await;
+
+    let (result, _) = h.run(h.request("/p/index.m3u8", "p.mp4")).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(read(&h.dest("p.mp4")) == expected, "potongan awal tidak boleh dobel");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_206_from_the_wrong_offset_fails_instead_of_saving_a_broken_file() {
+    let (cfg, _) = partial_server(15_000, OnRange::RepeatFirst);
+    let h = Harness::new(cfg).await;
+
+    let (result, _) = h.run(h.request("/p/index.m3u8", "p.mp4")).await;
+
+    assert!(matches!(result, Err(Error::InvalidResponse(_))), "{result:?}");
+    assert!(!h.dest("p.mp4").exists());
+    assert!(!parts_dir(&h.dest("p.mp4")).join("000001.seg").exists(), "segmen cacat tidak boleh tersimpan");
 }
 
 fn seg_files(dir: &Path) -> usize {

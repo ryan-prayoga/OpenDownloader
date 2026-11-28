@@ -19,6 +19,25 @@ pub struct Cut {
     pub times: usize,
 }
 
+/// Rute statis yang membalas 206 walau tidak diminta, seperti sebagian CDN video.
+#[derive(Clone, Copy)]
+pub struct Partial {
+    /// Byte maksimum per balasan (`usize::MAX` = seluruh isi dalam satu 206).
+    pub cap: usize,
+    pub on_range: OnRange,
+}
+
+/// Perlakuan server terhadap `Range` lanjutan dari klien.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OnRange {
+    /// Balas 206 mulai dari offset yang diminta.
+    Honor,
+    /// Abaikan dan kirim lagi potongan pertama.
+    RepeatFirst,
+    /// Abaikan dan kirim seluruh isi sebagai 200.
+    FullBody,
+}
+
 #[derive(Clone)]
 pub struct ServerConfig {
     pub body: Arc<Vec<u8>>,
@@ -38,6 +57,8 @@ pub struct ServerConfig {
     pub routes: std::collections::HashMap<String, (Arc<Vec<u8>>, String)>,
     /// Path -> jumlah balasan 503 pertama sebelum sukses (untuk menguji retry).
     pub flaky: std::collections::HashMap<String, usize>,
+    /// Rute statis ini membalas 206 (lihat `Partial`).
+    pub partial: std::collections::HashMap<String, Partial>,
     /// Jeda sebelum membalas rute statis.
     pub route_delay: Duration,
     /// Rute statis ini hanya berlaku mulai request ke-(N+1): meniru tautan sekali pakai.
@@ -59,6 +80,7 @@ impl ServerConfig {
             break_ranges_after: None,
             routes: std::collections::HashMap::new(),
             flaky: std::collections::HashMap::new(),
+            partial: std::collections::HashMap::new(),
             route_delay: Duration::ZERO,
             routes_after: 0,
         }
@@ -262,7 +284,23 @@ async fn handle(mut stream: TcpStream, shared: Arc<Shared>) {
         if !cfg.route_delay.is_zero() {
             tokio::time::sleep(cfg.route_delay).await;
         }
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let asked = header_of(&head, "range").as_deref().and_then(parse_range).map(|(start, _)| start as usize);
+        let mut status = "200 OK";
+        let mut content_range = String::new();
+        let mut body: &[u8] = body;
+        if let Some(partial) = cfg.partial.get(&route_key) {
+            if !(asked.is_some() && partial.on_range == OnRange::FullBody) {
+                let start = match partial.on_range {
+                    OnRange::Honor => asked.unwrap_or(0).min(body.len() - 1),
+                    _ => 0,
+                };
+                let end = start.saturating_add(partial.cap).min(body.len());
+                status = "206 Partial Content";
+                content_range = format!("Content-Range: bytes {start}-{}/{}\r\n", end - 1, body.len());
+                body = &body[start..end];
+            }
+        }
+        let head = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{content_range}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         if stream.write_all(head.as_bytes()).await.is_ok() && method != "HEAD" && stream.write_all(body).await.is_ok() {
             shared.body_bytes_sent.fetch_add(body.len() as u64, Ordering::SeqCst);
         }
