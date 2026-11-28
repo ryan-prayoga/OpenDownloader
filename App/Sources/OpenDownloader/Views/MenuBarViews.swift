@@ -5,17 +5,25 @@ import SwiftUI
 /// Label di menu bar: ikon dan, saat ada unduhan aktif, kecepatan total.
 struct MenuBarLabel: View {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if let store = model.store, store.activeCount > 0 {
-            Label {
-                Text(Formatting.speed(store.totalSpeed)).monospacedDigit()
-            } icon: {
+        Group {
+            if let store = model.store, store.activeCount > 0 {
+                Label {
+                    Text(Formatting.speed(store.totalSpeed)).monospacedDigit()
+                } icon: {
+                    Image(nsImage: Self.downloadIcon)
+                }
+            } else {
                 Image(nsImage: Self.downloadIcon)
+                    .accessibilityLabel("OpenDownloader")
             }
-        } else {
-            Image(nsImage: Self.downloadIcon)
-                .accessibilityLabel("OpenDownloader")
+        }
+        .onAppear {
+            model.downloadWindows.openWindow = { [openWindow] ref in
+                openWindow(id: DownloadWindowPresenter.sceneID, value: ref)
+            }
         }
     }
 
@@ -65,46 +73,27 @@ struct MenuBarPopoverView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        if let store = model.store {
-            content(store)
-        } else {
-            Text("The download engine is unavailable.")
-                .padding(16)
-        }
-    }
-
-    private func content(_ store: DownloadStore) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("OpenDownloader").font(.headline)
-                Spacer()
-                Text("\(store.activeCount) active")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-
-            dropZone(store)
-
-            let recent = Array(store.items.filter { $0.snapshot.state != .completed }.reversed().prefix(4))
-            if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(recent) { item in miniRow(item) }
-                }
+            if let store = model.store {
+                content(store)
+            } else {
+                Text("The download engine is unavailable.")
             }
 
             Divider()
 
             HStack {
                 Button("Open Window") {
-                    NSApplication.shared.activate()
                     openWindow(id: "main")
+                    NSApplication.shared.activate(ignoringOtherApps: true)
                 }
                 Spacer()
-                if store.activeCount > 0 {
-                    Button("Pause All") { store.pauseAll() }
-                } else if store.count(for: .paused) > 0 {
-                    Button("Resume All") { store.resumeAll() }
+                if let store = model.store {
+                    if store.activeCount > 0 {
+                        Button("Pause All") { store.pauseAll() }
+                    } else if store.count(for: .paused) > 0 {
+                        Button("Resume All") { store.resumeAll() }
+                    }
                 }
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
@@ -112,6 +101,27 @@ struct MenuBarPopoverView: View {
         }
         .padding(16)
         .frame(width: 340)
+    }
+
+    @ViewBuilder
+    private func content(_ store: DownloadStore) -> some View {
+        HStack {
+            Text("OpenDownloader").font(.headline)
+            Spacer()
+            Text("\(store.activeCount) active")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+
+        dropZone(store)
+
+        let recent = Array(store.items.filter { $0.snapshot.state != .completed }.reversed().prefix(4))
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(recent) { item in miniRow(item) }
+            }
+        }
     }
 
     private func dropZone(_ store: DownloadStore) -> some View {

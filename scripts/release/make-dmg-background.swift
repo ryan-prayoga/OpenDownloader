@@ -16,8 +16,8 @@ rep.size = size
 NSGraphicsContext.saveGraphicsState()
 NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
-NSGradient(colors: [NSColor(calibratedWhite: 0.97, alpha: 1), NSColor(calibratedRed: 0.88, green: 0.93, blue: 1, alpha: 1)])!
-    .draw(in: NSRect(origin: .zero, size: size), angle: -90)
+NSColor(calibratedWhite: 0.95, alpha: 1).setFill()
+NSBezierPath(rect: NSRect(origin: .zero, size: size)).fill()
 
 let arrow = NSBezierPath()
 arrow.lineWidth = 6

@@ -94,7 +94,7 @@ extension DownloadItem {
         downloaded: UInt64 = 0, total: UInt64? = nil, speed: UInt64 = 0
     ) -> DownloadItem {
         DownloadItem(
-            url: URL(string: "https://example.com/\(name)")!, title: name,
+            sourceHost: "example.com",
             snapshot: DownloadSnapshot(
                 id: id, destPath: "/tmp/\(name)", state: state, totalBytes: total, downloadedBytes: downloaded,
                 speedBytesPerSec: speed, segments: [], errorMessage: nil))

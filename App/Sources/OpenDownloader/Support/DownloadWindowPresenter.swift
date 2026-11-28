@@ -17,8 +17,7 @@ nonisolated struct DownloadWindowRef: Codable, Hashable {
 final class DownloadWindowPresenter {
     static let sceneID = "download"
 
-    /// `openWindow` dari SwiftUI, diisi oleh jendela utama saat pertama tampil. Tetap berlaku
-    /// setelah jendelanya ditutup.
+    /// `openWindow` dari SwiftUI, diisi oleh label menu bar saat aplikasi mulai.
     var openWindow: ((DownloadWindowRef) -> Void)? {
         didSet {
             let queued = waiting

@@ -22,7 +22,7 @@ struct DownloadWindowView: View {
             }
         }
         .frame(width: 460)
-        .background(AmbientBackground())
+        .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         .background(WindowAccessor { [model] window in
             if let downloadID { model.downloadWindows.windowAppeared(window, for: downloadID) }
         })

@@ -35,7 +35,6 @@ final class AppModel {
     /// `nil` saat integrasi browser aktif; selain itu alasan soket IPC tidak bisa dibuka.
     private(set) var ipcError: String?
 
-    @ObservationIgnored private let dock = DockTileController()
     @ObservationIgnored let notifications = NotificationService()
     let finish = FinishCoordinator(performer: SystemPowerPerformer())
     @ObservationIgnored private var engine: DownloadEngine?
@@ -52,14 +51,15 @@ final class AppModel {
             }
         }
         do {
+            let database = try Self.databaseURL()
             let engine = try DownloadEngine(
-                dbPath: try Self.databaseURL().path,
+                dbPath: database.path,
                 settings: EngineSettings(
                     maxSegments: UInt32(settings.maxConnections), minSegmentSizeBytes: 1_048_576, maxRetries: 5))
             let store = DownloadStore(
-                engine: engine, downloadsFolder: settings.downloadsFolder, scheduleDefaults: .standard)
-            store.onRefresh = { [dock, finish, settings] items in
-                dock.update(items: items)
+                engine: engine, downloadsFolder: settings.downloadsFolder, scheduleDefaults: .standard,
+                historyURL: database.deletingLastPathComponent().appendingPathComponent("completed-downloads.json"))
+            store.onRefresh = { [finish, settings] items in
                 let active = items.filter { $0.snapshot.state == .downloading }.count
                 let paused = items.filter { $0.snapshot.state == .paused }.count
                 finish.update(active: active, paused: paused, action: settings.finishAction)
@@ -77,6 +77,12 @@ final class AppModel {
             self.store = store
             store.startPolling()
             startBrowserIntegration(engine: engine, store: store)
+            terminationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [engine, store] _ in
+                MainActor.assumeIsolated { store.flushHistory() }
+                engine.stopIpc()
+            }
             if settings.notificationsEnabled { notifications.requestAuthorization() }
         } catch {
             startupError = "\(error.localizedDescription)"
@@ -87,9 +93,6 @@ final class AppModel {
     private func startBrowserIntegration(engine: DownloadEngine, store: DownloadStore) {
         do {
             try engine.startIpc(socketPath: Self.socketURL().path, handler: HostIpcHandler(store: store))
-            terminationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-            ) { [engine] _ in engine.stopIpc() }
         } catch {
             ipcError = Self.describe(error)
         }

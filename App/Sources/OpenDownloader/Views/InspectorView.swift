@@ -19,7 +19,7 @@ struct InspectorView: View {
 
                     section("Details") {
                         VStack(alignment: .leading, spacing: 8) {
-                            detail("Source", item.url.host(percentEncoded: false) ?? "—")
+                            detail("Source", item.sourceHost ?? "—")
                             detail("Category", item.category.title)
                             detail("Size", item.snapshot.totalBytes.map { Formatting.bytes($0) } ?? "Unknown")
                             detail("Received", Formatting.bytes(item.snapshot.downloadedBytes))

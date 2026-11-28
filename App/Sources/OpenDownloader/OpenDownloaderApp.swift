@@ -6,6 +6,14 @@ struct OpenDownloaderApp: App {
     private let model = AppModel()
 
     var body: some Scene {
+        // SwiftUI uses the first scene as the default at launch.
+        MenuBarExtra {
+            MenuBarPopoverView(model: model)
+        } label: {
+            MenuBarLabel(model: model)
+        }
+        .menuBarExtraStyle(.window)
+
         Window("OpenDownloader", id: "main") {
             RootView(model: model)
         }
@@ -32,13 +40,6 @@ struct OpenDownloaderApp: App {
         .defaultPosition(.center)
         .commandsRemoved()
 
-        MenuBarExtra {
-            MenuBarPopoverView(model: model)
-        } label: {
-            MenuBarLabel(model: model)
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
             SettingsView(model: model)
         }
@@ -47,7 +48,6 @@ struct OpenDownloaderApp: App {
 
 private struct RootView: View {
     let model: AppModel
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Group {
@@ -61,10 +61,5 @@ private struct RootView: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .background(WindowConfigurator())
-        .onAppear {
-            model.downloadWindows.openWindow = { [openWindow] ref in
-                openWindow(id: DownloadWindowPresenter.sceneID, value: ref)
-            }
-        }
     }
 }

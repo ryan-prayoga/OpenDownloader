@@ -177,6 +177,60 @@ struct DownloadStoreTests {
         #expect(completed == ["a.bin"])
     }
 
+    @Test("completed downloads are restored with their final path without replaying completion events")
+    func restoresCompletionHistory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = directory.appendingPathComponent("history.json")
+        let engine = FakeEngine()
+        let store = DownloadStore(engine: engine, downloadsFolder: directory, historyURL: history)
+        store.add(urlString: "https://videos.example/original.mp4?token=private")
+        store.add(urlString: "https://videos.example/incomplete.mp4")
+        let finalPath = directory.appendingPathComponent("final.ts").path
+        engine.update(1, state: .completed, downloaded: 42, total: .some(42), dest: finalPath)
+
+        var notified = false
+        store.onCompleted = { _ in notified = true }
+        store.flushHistory()
+        #expect(!notified)
+        #expect(!(try String(contentsOf: history, encoding: .utf8)).contains("token="))
+
+        let nextEngine = FakeEngine()
+        let reopened = DownloadStore(engine: nextEngine, downloadsFolder: directory, historyURL: history)
+        reopened.onCompleted = { _ in notified = true }
+        reopened.add(urlString: "https://videos.example/new.mp4")
+        let restored = try #require(reopened.items.first)
+        #expect(reopened.items.map(\.title) == ["final.ts", "new.mp4"])
+        #expect(restored.id != reopened.items.last?.id)
+        #expect(restored.destination.path == finalPath && restored.sourceHost == "videos.example")
+        #expect(restored.snapshot.state == .completed && restored.snapshot.downloadedBytes == 42)
+        #expect(!notified)
+    }
+
+    @Test("clearing a restored download stays cleared across restarts and keeps the file")
+    func clearsRestoredHistory() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = directory.appendingPathComponent("history.json")
+        let engine = FakeEngine()
+        let store = DownloadStore(engine: engine, downloadsFolder: directory, historyURL: history)
+        store.add(urlString: "https://example.com/finished.bin")
+        let file = try #require(store.items.first?.destination)
+        try Data([1, 2, 3]).write(to: file)
+        engine.update(1, state: .completed, downloaded: 3, total: .some(3))
+        store.refresh()
+
+        let nextEngine = FakeEngine()
+        let reopened = DownloadStore(engine: nextEngine, downloadsFolder: directory, historyURL: history)
+        let request = try #require(reopened.deletionRequestForVisible())
+        reopened.delete(request, trashFiles: false)
+        let again = DownloadStore(engine: FakeEngine(), downloadsFolder: directory, historyURL: history)
+        #expect(again.items.isEmpty && nextEngine.calls.isEmpty)
+        #expect(try Data(contentsOf: file) == Data([1, 2, 3]))
+    }
+
     @Test("failures do not look like completions")
     func failureIsNotCompletion() {
         let (store, engine) = makeStore()

@@ -10,7 +10,7 @@ struct DownloadListView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            AmbientBackground()
+            Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             toolbar.padding(.top, 10)
         }

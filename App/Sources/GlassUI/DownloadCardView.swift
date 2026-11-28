@@ -40,22 +40,28 @@ public struct DownloadCardView: View {
     }
 
     public var body: some View {
-        HStack(spacing: 16) {
-            FileTypeIcon(fileName: model.title)
+        HStack(spacing: isCompleted ? 12 : 16) {
+            FileTypeIcon(fileName: model.title, size: isCompleted ? 32 : 40)
 
-            VStack(alignment: .leading, spacing: GlassMetrics.grid) {
-                header
-                progress
-                Text(model.detail())
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            if isCompleted {
+                completedSummary
+                actionButtons
+            } else {
+                VStack(alignment: .leading, spacing: GlassMetrics.grid) {
+                    header
+                    progress
+                    Text(model.detail())
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                actionButtons
             }
-
-            actionButtons
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, isCompleted ? 10 : 16)
         .glassSurface(in: shape, interactive: false)
         .overlay {
             if isSelected {
@@ -74,6 +80,23 @@ public struct DownloadCardView: View {
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: GlassMetrics.cardRadius, style: .continuous)
+    }
+
+    private var isCompleted: Bool { model.status == .completed }
+
+    /// Unduhan selesai cukup nama dan ukuran; progres dan status tidak menambah informasi.
+    private var completedSummary: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(model.title)
+                .font(.headline)
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text(Formatting.bytes(model.downloadedBytes))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var header: some View {
@@ -98,7 +121,7 @@ public struct DownloadCardView: View {
         HStack(spacing: 12) {
             ProgressBarView(fraction: model.fraction, status: model.status)
             if let fraction = model.fraction {
-                Text(model.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
+                Text(Formatting.percent(fraction: fraction))
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

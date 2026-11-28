@@ -33,7 +33,7 @@ final class DownloadStore {
     /// Dipanggil sekali per unduhan saat statusnya menjadi `completed`.
     @ObservationIgnored var onCompleted: ((DownloadItem) -> Void)?
 
-    /// Dipanggil setelah setiap `refresh()` dengan item yang tampil (untuk Dock dan menu bar).
+    /// Dipanggil setelah setiap `refresh()` dengan item yang tampil.
     @ObservationIgnored var onRefresh: (([DownloadItem]) -> Void)?
 
     /// Folder tujuan unduhan baru; boleh diganti saat aplikasi berjalan.
@@ -49,18 +49,22 @@ final class DownloadStore {
     @ObservationIgnored private let engine: any DownloadEngineProtocol
     @ObservationIgnored private let fileExists: (URL) -> Bool
     @ObservationIgnored private let trashFile: (URL) throws -> Void
-    @ObservationIgnored private var requests: [UInt64: (url: URL, title: String)] = [:]
+    @ObservationIgnored private var requests: [UInt64: URL] = [:]
     @ObservationIgnored private var knownStates: [UInt64: DownloadState] = [:]
     @ObservationIgnored private var hidden: Set<UInt64> = []
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let scheduleDefaults: UserDefaults?
+    @ObservationIgnored private var historyURL: URL?
+    @ObservationIgnored private var restoredItems: [DownloadItem] = []
+    @ObservationIgnored private var historyNeedsSave = false
 
     init(
         engine: any DownloadEngineProtocol, downloadsFolder: URL,
         fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
         now: @escaping () -> Date = Date.init,
         scheduleDefaults: UserDefaults? = nil,
+        historyURL: URL? = nil,
         trashFile: @escaping (URL) throws -> Void = DownloadStore.moveToTrash
     ) {
         self.engine = engine
@@ -69,10 +73,27 @@ final class DownloadStore {
         self.trashFile = trashFile
         self.now = now
         self.scheduleDefaults = scheduleDefaults
+        self.historyURL = historyURL
         if let data = scheduleDefaults?.data(forKey: Self.scheduleKey),
             let saved = try? JSONDecoder().decode([ScheduledDownload].self, from: data)
         {
             scheduled = saved
+        }
+        if let historyURL {
+            do {
+                let saved = try JSONDecoder().decode([CompletedDownload].self, from: Data(contentsOf: historyURL))
+                // Engine mengulang ID dari 1. Riwayat memakai ID dari ujung rentang yang lain.
+                restoredItems = saved.enumerated().map { index, entry in
+                    entry.item(id: UInt64(Int64.max) - UInt64(index))
+                }
+                items = restoredItems
+            } catch CocoaError.fileReadNoSuchFile {
+                // Riwayat belum pernah ditulis.
+            } catch {
+                // Pertahankan berkas yang tidak bisa dibaca agar data lama tidak tertimpa.
+                self.historyURL = nil
+                lastError = "Could not read download history: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -184,7 +205,7 @@ final class DownloadStore {
             maxHeight: quality ?? maxVideoHeight, audioFormat: audio)
 
         let id = try engine.addDownload(spec: spec)
-        requests[id] = (url, destination.lastPathComponent)
+        requests[id] = url
         refresh()
         onStarted?(id)
         return id
@@ -307,8 +328,10 @@ final class DownloadStore {
                 }
             }
             hidden.insert(item.id)
+            historyNeedsSave = true
             if selectedItemID == item.id { selectedItemID = nil }
         }
+        restoredItems.removeAll { hidden.contains($0.id) }
         request.scheduledIDs.forEach(removeScheduled)
         if !failures.isEmpty {
             lastError = "Could not move to the Trash:\n" + failures.joined(separator: "\n")
@@ -339,15 +362,22 @@ final class DownloadStore {
 
     func refresh() {
         startDueSchedules()
-        var updated: [DownloadItem] = []
+        synchronizeDownloads(notify: true)
+    }
+
+    /// Simpan unduhan yang selesai sejak polling terakhir, tanpa memulai jadwal atau membuka jendela.
+    func flushHistory() {
+        synchronizeDownloads(notify: false)
+    }
+
+    private func synchronizeDownloads(notify: Bool) {
+        var updated = restoredItems
         var completions: [DownloadItem] = []
 
         for snapshot in engine.snapshots() {
-            guard let request = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
+            guard let url = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
 
-            // Judul mengikuti path akhir dari engine: HLS berbasis TS tanpa ffmpeg berakhir sebagai `.ts`.
-            let title = URL(fileURLWithPath: snapshot.destPath).lastPathComponent
-            let item = DownloadItem(url: request.url, title: title, snapshot: snapshot)
+            let item = DownloadItem(sourceHost: url.host(percentEncoded: false), snapshot: snapshot)
             if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
             knownStates[snapshot.id] = snapshot.state
             if snapshot.state != .cancelled { updated.append(item) }
@@ -355,8 +385,23 @@ final class DownloadStore {
 
         items = updated
         if let selected = selectedItemID, !updated.contains(where: { $0.id == selected }) { selectedItemID = nil }
+        if !completions.isEmpty { historyNeedsSave = true }
+        saveHistory()
+        guard notify else { return }
         completions.forEach { onCompleted?($0) }
         onRefresh?(updated)
+    }
+
+    private func saveHistory() {
+        guard historyNeedsSave, let historyURL else { return }
+        do {
+            let completed = items.filter { $0.snapshot.state == .completed }.map(CompletedDownload.init)
+            try JSONEncoder().encode(completed).write(to: historyURL, options: .atomic)
+            historyNeedsSave = false
+        } catch {
+            let message = "Could not save download history: \(error.localizedDescription)"
+            if lastError != message { lastError = message }
+        }
     }
 
     /// Mulai membaca engine secara berkala: cepat saat ada unduhan aktif, lambat saat idle.
