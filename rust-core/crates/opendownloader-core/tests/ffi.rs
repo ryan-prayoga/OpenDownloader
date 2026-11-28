@@ -107,10 +107,17 @@ fn pause_and_resume_work_through_the_ffi_object() {
 #[test]
 fn cancel_removes_partial_data() {
     let mut cfg = ServerConfig::new(pattern(2 * MIB));
-    cfg.chunk_delay = Duration::from_millis(5);
+    // 32 potongan per segmen: unduhan penuh butuh minimal 1,6 detik, jadi belum selesai
+    // saat dibatalkan.
+    cfg.chunk_delay = Duration::from_millis(50);
     let w = world(cfg);
     let id = w.engine.add_download(w.spec("a.bin")).unwrap();
-    std::thread::sleep(Duration::from_millis(150));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while w.engine.snapshot(id).unwrap().downloaded_bytes == 0 {
+        assert!(Instant::now() < deadline, "tidak ada data yang diterima");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(w.dir.path().join("a.bin.odpart").exists());
     w.engine.cancel(id).unwrap();
     w.wait_state(id, DownloadState::Cancelled);
     assert!(!w.dir.path().join("a.bin").exists());
