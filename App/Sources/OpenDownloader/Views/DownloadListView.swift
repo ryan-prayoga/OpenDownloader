@@ -12,7 +12,10 @@ struct DownloadListView: View {
         ZStack(alignment: .top) {
             Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            toolbar.padding(.top, 10)
+            Group {
+                if store.showsSelectionBar { selectionToolbar } else { toolbar }
+            }
+            .padding(.top, 10)
         }
     }
 
@@ -33,13 +36,15 @@ struct DownloadListView: View {
                             ui.pendingDeletion = store.deletionRequest(downloads: [], scheduled: [item.id])
                         }
                     }
-                    ForEach(store.visibleItems.reversed()) { item in
+                    ForEach(store.displayedItems) { item in
                         DownloadCardView(
                             model: item.cardModel, actions: actions(for: item),
-                            isSelected: store.selectedItemID == item.id
+                            isSelected: store.selectedIDs.contains(item.id), isSelecting: store.isSelecting
                         )
-                        .onTapGesture(count: 2) { ui.showDownloadWindow(item.id) }
-                        .onTapGesture { store.selectedItemID = item.id }
+                        .onTapGesture(count: 2) {
+                            if !store.isSelecting { ui.showDownloadWindow(item.id) }
+                        }
+                        .onTapGesture { store.select(item.id, Self.clickKind()) }
                         .contextMenu { contextMenu(for: item) }
                         .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
                     }
@@ -57,9 +62,16 @@ struct DownloadListView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.largeTitle.bold())
-            Text(subtitle).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+        HStack(alignment: .lastTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.largeTitle.bold())
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer()
+            if !store.showsSelectionBar && !store.visibleItems.isEmpty {
+                Button("Select") { store.startSelecting() }
+                    .help("Tick downloads to delete several at once. ⌘-click and ⇧-click work too.")
+            }
         }
         .padding(.bottom, 8)
     }
@@ -121,6 +133,38 @@ struct DownloadListView: View {
         }
     }
 
+    /// Pengganti toolbar selama beberapa unduhan ditandai. Pintasan tombolnya hanya berlaku selagi tampil.
+    private var selectionToolbar: some View {
+        GlassToolbar {
+            Text("\(store.selectedVisibleCount) selected")
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
+                .padding(.horizontal, 12)
+            GlassToolbarDivider()
+            GlassToolbarButton("Select All", systemImage: "checklist") { store.selectAllVisible() }
+                .disabled(store.selectedVisibleCount == store.visibleItems.count)
+                .keyboardShortcut("a")
+            GlassToolbarButton("Delete Selected…", systemImage: "trash") { askToDeleteSelection() }
+                .disabled(store.selectedVisibleCount == 0)
+                // Tombol ⌫ mengirim U+007F; `.delete` bawaan SwiftUI (U+0008) tidak cocok dengannya.
+                .keyboardShortcut(KeyEquivalent("\u{7f}"), modifiers: [])
+            GlassToolbarDivider()
+            GlassToolbarButton("Done", systemImage: "xmark") { store.endSelecting() }
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Modifier saat kartu diklik: ⌘ menambah atau melepas satu, ⇧ memilih rentang.
+    private static func clickKind() -> DownloadStore.SelectionClick {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift) { return .range }
+        return flags.contains(.command) ? .toggle : .replace
+    }
+
+    private func askToDeleteSelection() {
+        ui.pendingDeletion = store.deletionRequestForSelection()
+    }
+
     private func actions(for item: DownloadItem) -> DownloadCardActions {
         DownloadCardActions(
             pause: { store.pause(item.id) },
@@ -134,6 +178,11 @@ struct DownloadListView: View {
     /// Menu klik kanan pada kartu. Semua pilihan hapus lewat konfirmasi.
     @ViewBuilder
     private func contextMenu(for item: DownloadItem) -> some View {
+        // Klik kanan pada salah satu dari beberapa yang ditandai berlaku untuk semuanya.
+        if store.selectedIDs.contains(item.id) && store.selectedVisibleCount > 1 {
+            Button("Delete \(store.selectedVisibleCount) Selected…", role: .destructive) { askToDeleteSelection() }
+            Divider()
+        }
         Button("Show Download Window") { ui.showDownloadWindow(item.id) }
         Button("Show in Finder") { FileActions.reveal(item.destination) }
         Divider()

@@ -347,9 +347,9 @@ struct DownloadStoreTests {
     func deleteKeepingFiles() throws {
         var trashed: [URL] = []
         let (store, engine) = storeForDeletion { trashed.append($0) }
-        store.selectedItemID = 1
+        store.select(1)
         store.delete(try #require(store.deletionRequest(downloads: [1, 2, 3])), trashFiles: false)
-        #expect(store.items.isEmpty && trashed.isEmpty && store.selectedItemID == nil)
+        #expect(store.items.isEmpty && trashed.isEmpty && store.selectedIDs.isEmpty)
         // Engine menolak membatalkan unduhan selesai.
         #expect(engine.calls.filter { $0.hasPrefix("cancel") } == ["cancel 2", "cancel 3"])
         #expect(store.lastError == nil)

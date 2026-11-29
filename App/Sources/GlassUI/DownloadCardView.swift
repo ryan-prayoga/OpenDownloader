@@ -29,23 +29,36 @@ public struct DownloadCardView: View {
     private let model: DownloadCardModel
     private let actions: DownloadCardActions
     private let isSelected: Bool
+    private let isSelecting: Bool
 
     @StateObject private var hover = HoverState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(model: DownloadCardModel, actions: DownloadCardActions = .init(), isSelected: Bool = false) {
+    /// `isSelecting`: tanda centang di kiri menggantikan tombol aksi, jadi klik di mana pun hanya menandai.
+    public init(
+        model: DownloadCardModel, actions: DownloadCardActions = .init(), isSelected: Bool = false,
+        isSelecting: Bool = false
+    ) {
         self.model = model
         self.actions = actions
         self.isSelected = isSelected
+        self.isSelecting = isSelecting
     }
 
     public var body: some View {
         HStack(spacing: isCompleted ? 12 : 16) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+            }
+
             FileTypeIcon(fileName: model.title, size: isCompleted ? 32 : 40)
 
             if isCompleted {
                 completedSummary
-                actionButtons
+                if !isSelecting { actionButtons }
             } else {
                 VStack(alignment: .leading, spacing: GlassMetrics.grid) {
                     header
@@ -57,7 +70,7 @@ public struct DownloadCardView: View {
                         .lineLimit(2)
                 }
 
-                actionButtons
+                if !isSelecting { actionButtons }
             }
         }
         .padding(.horizontal, 16)
@@ -65,6 +78,7 @@ public struct DownloadCardView: View {
         .glassSurface(in: shape, interactive: false)
         .overlay {
             if isSelected {
+                shape.fill(Color.accentColor.opacity(0.12)).allowsHitTesting(false)
                 shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
             }
         }
@@ -74,6 +88,7 @@ public struct DownloadCardView: View {
         .onHover { hover.isHovering = $0 }
         .contentShape(shape)
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel(model.title)
         .accessibilityValue(model.detail())
     }

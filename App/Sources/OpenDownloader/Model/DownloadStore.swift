@@ -18,12 +18,20 @@ final class DownloadStore {
     private(set) var items: [DownloadItem] = []
     /// Menunggu waktu mulai; dimulai otomatis oleh `refresh()` saat waktunya tiba.
     private(set) var scheduled: [ScheduledDownload] = []
-    var selection: SidebarSelection = .all
+    var selection: SidebarSelection = .all {
+        // Yang tidak lagi tampil tidak boleh tetap bertanda lalu ikut terhapus.
+        didSet { selectedIDs.formIntersection(visibleItems.map(\.id)) }
+    }
     /// Bawaan dari Settings untuk jendela saat selesai; berlaku juga bagi unduhan yang sedang berjalan.
     var showCompletionWindowByDefault = true
     /// Pilihan khusus per unduhan, kalau pengguna mengubahnya di jendela unduhan.
     private var completionWindowChoices: [UInt64: Bool] = [:]
-    var selectedItemID: UInt64?
+    /// Unduhan yang ditandai di daftar.
+    private(set) var selectedIDs: Set<UInt64> = []
+    /// Mode pilih: klik biasa menandai atau melepas tanda.
+    private(set) var isSelecting = false
+    /// Titik awal rentang Shift-klik.
+    @ObservationIgnored private var selectionAnchor: UInt64?
     /// Pesan galat terakhir untuk ditampilkan; UI mengosongkannya setelah ditampilkan.
     var lastError: String?
 
@@ -109,7 +117,52 @@ final class DownloadStore {
 
     func count(for selection: SidebarSelection) -> Int { items.filter { Self.matches($0, selection) }.count }
 
-    var selectedItem: DownloadItem? { selectedItemID.flatMap(item) }
+    /// Yang ditampilkan inspector: hanya kalau tepat satu yang ditandai.
+    var selectedItem: DownloadItem? { selectedIDs.count == 1 ? selectedIDs.first.flatMap(item) : nil }
+
+    // MARK: Pilihan
+
+    enum SelectionClick { case replace, toggle, range }
+
+    /// Urutan di layar: yang terbaru di atas.
+    var displayedItems: [DownloadItem] { visibleItems.reversed() }
+
+    /// Yang ditandai dan sedang tampil; hanya ini yang bisa dihapus lewat pilihan.
+    private var selectedVisibleIDs: [UInt64] { displayedItems.map(\.id).filter(selectedIDs.contains) }
+
+    var selectedVisibleCount: Int { selectedVisibleIDs.count }
+
+    var showsSelectionBar: Bool { isSelecting || selectedVisibleCount > 1 }
+
+    func select(_ id: UInt64, _ click: SelectionClick = .replace) {
+        if click == .range, let anchor = selectionAnchor {
+            let order = displayedItems.map(\.id)
+            if let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: id) {
+                selectedIDs = Set(order[min(from, to)...max(from, to)])
+                return
+            }
+        }
+        if click == .toggle || (click == .replace && isSelecting) {
+            selectedIDs.formSymmetricDifference([id])
+        } else {
+            selectedIDs = [id]
+        }
+        selectionAnchor = id
+    }
+
+    func startSelecting() { isSelecting = true }
+
+    func selectAllVisible() { selectedIDs = Set(visibleItems.map(\.id)) }
+
+    func endSelecting() {
+        isSelecting = false
+        selectedIDs = []
+        selectionAnchor = nil
+    }
+
+    func deletionRequestForSelection() -> DeletionRequest? {
+        deletionRequest(downloads: selectedVisibleIDs)
+    }
 
     func item(_ id: UInt64) -> DownloadItem? { items.first { $0.id == id } }
 
@@ -277,7 +330,7 @@ final class DownloadStore {
     func cancel(_ id: UInt64) {
         control { try engine.cancel(id: id) }
         hidden.insert(id)
-        if selectedItemID == id { selectedItemID = nil }
+        selectedIDs.remove(id)
         refresh()
     }
 
@@ -329,7 +382,7 @@ final class DownloadStore {
             }
             hidden.insert(item.id)
             historyNeedsSave = true
-            if selectedItemID == item.id { selectedItemID = nil }
+            selectedIDs.remove(item.id)
         }
         restoredItems.removeAll { hidden.contains($0.id) }
         request.scheduledIDs.forEach(removeScheduled)
@@ -337,6 +390,8 @@ final class DownloadStore {
             lastError = "Could not move to the Trash:\n" + failures.joined(separator: "\n")
         }
         refresh()
+        // Selesai menghapus yang ditandai; yang gagal dipindah ke Trash tetap bertanda.
+        if isSelecting && selectedIDs.isEmpty { endSelecting() }
     }
 
     /// Ke Trash, bukan dihapus permanen. Berkas yang sudah tidak ada dianggap beres; folder ditolak.
@@ -384,7 +439,11 @@ final class DownloadStore {
         }
 
         items = updated
-        if let selected = selectedItemID, !updated.contains(where: { $0.id == selected }) { selectedItemID = nil }
+        // Hanya ditulis kalau berubah: `refresh()` berjalan terus selama ada unduhan aktif.
+        if !selectedIDs.isEmpty {
+            let remaining = selectedIDs.intersection(updated.map(\.id))
+            if remaining != selectedIDs { selectedIDs = remaining }
+        }
         if !completions.isEmpty { historyNeedsSave = true }
         saveHistory()
         guard notify else { return }
