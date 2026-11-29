@@ -42,49 +42,20 @@ private struct DownloadDetail: View {
 
     var body: some View {
         let card = item.cardModel
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                FileTypeIcon(fileName: item.title, size: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title).font(.headline).lineLimit(2).truncationMode(.middle)
-                    HStack(spacing: 8) {
-                        StatusBadge(card.status)
-                        Text(card.host ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
+        let isActive = card.status != .completed && card.status != .cancelled
+        // Urutan menurut kepentingan: berkas apa, sejauh mana, opsi, lalu tindakan.
+        VStack(alignment: .leading, spacing: 18) {
+            identity(host: card.host)
 
-            HStack(spacing: 12) {
-                ProgressBarView(fraction: card.fraction, status: card.status)
-                if let fraction = card.fraction {
-                    Text(card.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
-                        .font(.title3.weight(.semibold))
-                        .monospacedDigit()
-                        .frame(minWidth: 52, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 8) {
+                progress(card)
+                // Hanya keadaan yang perlu diketahui sebelum menekan Pause; sisanya ada di inspector.
+                if isActive && item.snapshot.resumable == false {
+                    noResumeWarning
                 }
             }
 
-            // Satu-satunya info kecepatan di jendela ini, di baris yang sama dengan ukuran dan sisa waktu.
-            Text(card.status == .downloading ? "\(Formatting.speed(card.speedBytesPerSecond)) • \(card.detail())" : card.detail())
-                .font(.callout)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .lineLimit(4)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if card.status != .completed && card.status != .cancelled {
-                resumeNote(item.snapshot.resumable)
-            }
-
-            Text(item.destination.deletingLastPathComponent().path)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            if card.status != .completed && card.status != .cancelled {
+            if isActive {
                 Toggle(
                     "Show this window when the download completes",
                     isOn: Binding(
@@ -111,58 +82,115 @@ private struct DownloadDetail: View {
         }
     }
 
-    /// Satu baris pendek; penjelasannya ada di tooltip.
-    private func resumeNote(_ resumable: Bool?) -> some View {
-        let note: (text: String, symbol: String, color: Color, help: String) =
-            switch resumable {
-            case true?:
-                ("Resume supported", "checkmark.circle.fill", .green,
-                 "Pause and continue later, as long as OpenDownloader stays open.")
-            case false?:
-                ("No resume · pausing starts over", "exclamationmark.triangle.fill", .orange,
-                 "This download can't continue from where it stopped. Pausing or retrying starts from the beginning.")
-            case nil:
-                ("Checking resume support…", "ellipsis.circle", .secondary, "Waiting for the server.")
+    /// Nama berkas, asalnya, dan tempat menyimpannya.
+    private func identity(host: String?) -> some View {
+        let folder = item.destination.deletingLastPathComponent().path
+        return HStack(alignment: .top, spacing: 12) {
+            FileTypeIcon(fileName: item.title, size: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).font(.headline).lineLimit(2).truncationMode(.middle)
+                Group {
+                    if let host {
+                        Label(host, systemImage: "globe")
+                    }
+                    Label((folder as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
+                        .help(folder)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
             }
-        return Label {
-            Text(note.text).foregroundStyle(.secondary)
-        } icon: {
-            Image(systemName: note.symbol).foregroundStyle(note.color)
+            Spacer(minLength: 0)
         }
-        .font(.caption)
-        .help(note.help)
+    }
+
+    /// Satu blok: persen, status, dan sisa waktu di atas bar; ukuran dan kecepatan di bawahnya.
+    private func progress(_ card: DownloadCardModel) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if let fraction = card.fraction {
+                    Text(card.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
+                        .font(.title2.weight(.semibold))
+                }
+                StatusBadge(card.status)
+                Spacer(minLength: 8)
+                if let timeRemaining = card.timeRemaining {
+                    Text(timeRemaining).font(.callout)
+                }
+            }
+            .monospacedDigit()
+
+            ProgressBarView(fraction: card.fraction, status: card.status)
+
+            if card.status == .failed, let message = card.errorMessage {
+                Text(message)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Text(card.sizeText()).textSelection(.enabled)
+                Spacer(minLength: 8)
+                // Satu-satunya info kecepatan di jendela ini.
+                if card.status == .downloading {
+                    Text(Formatting.speed(card.speedBytesPerSecond))
+                }
+            }
+            .font(.callout)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Satu baris pendek; penjelasannya ada di tooltip.
+    private var noResumeWarning: some View {
+        Label {
+            Text("No resume · pausing starts over")
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+        .font(.callout)
+        .help("This download can't continue from where it stopped. Pausing or retrying starts from the beginning.")
     }
 
     // Sengaja tanpa tombol default: jendela ini merebut fokus saat unduhan mulai, jadi Return yang
     // sedang diketik di aplikasi lain tidak boleh menjeda, membatalkan, atau membuka apa pun.
     private func buttons(_ status: DownloadStatus) -> some View {
         HStack {
-            // Berkasnya baru ada setelah selesai; sebelum itu yang berguna adalah menyingkirkan jendela.
-            if status == .completed {
+            // Tindakan destruktif sendirian di kiri, jauh dari tombol yang sering ditekan.
+            switch status {
+            case .downloading, .paused, .failed:
+                cancelButton
+            case .completed:
                 Button("Show in Finder") { FileActions.reveal(item.destination) }
+            case .cancelled:
+                EmptyView()
+            }
+            Spacer()
+            // Berkasnya baru ada setelah selesai; sebelum itu yang berguna adalah menyingkirkan jendela.
+            if status == .completed || status == .cancelled {
+                Button("Close", action: close)
             } else {
                 Button("Hide", action: close)
                     .help("The download continues. Double-click it in the list to show this window again.")
             }
-            Spacer()
             switch status {
             case .downloading:
-                cancelButton
                 Button("Pause") { store.pause(item.id) }
             case .paused:
-                cancelButton
                 Button("Resume") { store.resume(item.id) }
             case .failed:
-                cancelButton
                 Button("Retry") { store.resume(item.id) }
             case .completed:
-                Button("Close", action: close)
                 Button("Open") {
                     FileActions.open(item.destination)
                     close()
                 }
             case .cancelled:
-                Button("Close", action: close)
+                EmptyView()
             }
         }
     }

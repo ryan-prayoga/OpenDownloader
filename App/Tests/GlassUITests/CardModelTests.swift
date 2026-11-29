@@ -53,6 +53,22 @@ struct CardModelTests {
         #expect(model(.cancelled).detail(locale: en) == "Cancelled")
     }
 
+    @Test("the time remaining stands on its own, only while there is an estimate")
+    func timeRemaining() {
+        #expect(model(.downloading).timeRemaining == "00:00:32 remaining")
+        #expect(model(.downloading, speed: 0).timeRemaining == nil)
+        #expect(model(.downloading, total: nil).timeRemaining == nil)
+        #expect(model(.paused).timeRemaining == nil)
+    }
+
+    @Test("the size text has no status words, and shows only the total once completed")
+    func sizeText() {
+        #expect(model(.paused).sizeText(locale: en) == "3.4 GB of 4.6 GB")
+        #expect(model(.downloading, total: nil, done: 1_500_000).sizeText(locale: en) == "1.5 MB")
+        #expect(model(.completed, done: 4_600_000_000).sizeText(locale: en) == "4.6 GB")
+        #expect(model(.completed, total: nil, done: 1_500_000).sizeText(locale: en) == "1.5 MB")
+    }
+
     @Test("fraction follows downloaded and total")
     func fraction() {
         #expect(model(.downloading, total: 200, done: 50).fraction == 0.25)

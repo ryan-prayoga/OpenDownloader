@@ -36,23 +36,33 @@ public struct DownloadCardModel: Identifiable, Equatable, Sendable {
         Formatting.fraction(downloaded: downloadedBytes, total: totalBytes)
     }
 
+    /// "00:00:32 remaining", atau `nil` kalau sedang tidak mengunduh atau sisanya tidak bisa diperkirakan.
+    public var timeRemaining: String? {
+        guard status == .downloading, let totalBytes else { return nil }
+        let remaining = totalBytes > downloadedBytes ? totalBytes - downloadedBytes : 0
+        return Formatting.eta(remainingBytes: remaining, bytesPerSecond: speedBytesPerSecond)
+            .map { "\($0) remaining" }
+    }
+
+    /// "3.4 GB of 4.6 GB"; setelah selesai hanya ukuran akhirnya.
+    public func sizeText(locale: Locale = .current) -> String {
+        let received = Formatting.bytes(downloadedBytes, locale: locale)
+        guard let totalBytes else { return received }
+        let total = Formatting.bytes(totalBytes, locale: locale)
+        return status == .completed ? total : "\(received) of \(total)"
+    }
+
     /// Baris keterangan di bawah progress bar.
     public func detail(locale: Locale = .current) -> String {
-        let received = Formatting.bytes(downloadedBytes, locale: locale)
-        let progress = totalBytes.map { "\(received) of \(Formatting.bytes($0, locale: locale))" } ?? received
+        let size = sizeText(locale: locale)
 
         switch status {
         case .downloading:
-            guard let totalBytes else { return progress }
-            let remaining = totalBytes > downloadedBytes ? totalBytes - downloadedBytes : 0
-            guard let eta = Formatting.eta(remainingBytes: remaining, bytesPerSecond: speedBytesPerSecond) else {
-                return progress
-            }
-            return "\(progress) • \(eta) remaining"
+            return timeRemaining.map { "\(size) • \($0)" } ?? size
         case .paused:
-            return "\(progress) • Paused"
+            return "\(size) • Paused"
         case .completed:
-            return "\(totalBytes.map { Formatting.bytes($0, locale: locale) } ?? received) • Completed"
+            return "\(size) • Completed"
         case .failed:
             return errorMessage ?? "Failed"
         case .cancelled:
