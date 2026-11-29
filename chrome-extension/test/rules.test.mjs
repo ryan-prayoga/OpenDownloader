@@ -107,7 +107,7 @@ test("describeHostError maps Chrome's messages to stable states", () => {
 
 // ---------------------------------------------------------------- sniffer
 
-import { MAX_MEDIA_PER_TAB, addMedia, classifyMedia, buildDownloadMediaMessage, headerValue, mediaFileName, responseSize } from "../lib/rules.js";
+import { MAX_MEDIA_PER_TAB, addMedia, classifyMedia, buildDownloadMediaMessage, headerValue, mediaContentType, mediaFileName, responseSize } from "../lib/rules.js";
 
 test("classifyMedia recognises HLS and DASH manifests by URL or content type", () => {
   assert.equal(classifyMedia({ url: "https://cdn.x.com/v/master.m3u8?token=1", contentType: "text/plain" }), "hls");
@@ -149,6 +149,39 @@ test("classifyMedia ignores tiny probes, segments, byte-range chunks and non-med
   ]) {
     assert.equal(classifyMedia({ url, contentType, size: 5 * MB }), null, `${url} ${contentType}`);
   }
+});
+
+// Pola ViKiNG FiLE: `<video src=".../nama.mkv">` dialihkan ke URL S3 tanpa ekstensi yang dibalas
+// sebagai biner umum; nama aslinya hanya ada di Content-Disposition.
+test("mediaContentType names generic binary responses after their media file extension", () => {
+  const url = "https://s3.example.com/bPLGweRLmS?X-Amz-Signature=abc";
+  const disposition = 'attachment; filename="OPLOVERZ PLUS - BLC 179 [1080p].mkv"';
+  const type = mediaContentType({ url, contentType: "binary/octet-stream", disposition });
+  assert.equal(type, "video/x-matroska");
+  assert.equal(classifyMedia({ url, contentType: type, size: 600 * MB }), "file");
+  assert.equal(mediaFileName("Episode 179", "file", { contentType: type, url }), "Episode 179.mkv");
+
+  const generic = "application/octet-stream";
+  assert.equal(mediaContentType({ url, contentType: generic, disposition: "attachment; filename*=UTF-8''lagu%20baru.mp3" }), "audio/mpeg");
+  assert.equal(mediaContentType({ url, contentType: generic, disposition: "attachment; filename=clip.WEBM; size=1" }), "video/webm");
+  assert.equal(mediaContentType({ url: "https://x.com/v/film.mp4?t=1", contentType: generic }), "video/mp4");
+  assert.equal(mediaContentType({ url: "https://x.com/v/film.mp4" }), "video/mp4", "tanpa Content-Type");
+});
+
+test("mediaContentType leaves non-media and specific types alone", () => {
+  const generic = "application/octet-stream";
+  assert.equal(mediaContentType({ url: "https://x.com/blob", contentType: generic }), generic);
+  assert.equal(mediaContentType({ url: "https://x.com/a.mp4", contentType: generic, disposition: 'attachment; filename="a.zip"' }), generic, "nama dari server menang");
+  assert.equal(mediaContentType({ url: "https://x.com/seg.ts", contentType: generic }), generic, "potongan stream");
+  assert.equal(mediaContentType({ url: "https://x.com/a.mp4", contentType: "text/html" }), "text/html", "halaman error");
+  assert.equal(mediaContentType({ url: "bukan url", contentType: generic }), generic);
+});
+
+test("mediaFileName does not repeat an extension the title already has", () => {
+  const title = "OPLOVERZ PLUS - BLC 179 [1080p].mkv";
+  assert.equal(mediaFileName(title, "file", { contentType: "video/x-matroska" }), title);
+  assert.equal(mediaFileName("Klip.MP4", "file", { contentType: "video/mp4" }), "Klip.mp4");
+  assert.equal(mediaFileName("Rekaman.mkv", "hls"), "Rekaman.mkv.mp4", "ekstensi lain tidak dibuang");
 });
 
 test("manifests still win over the file rule", () => {

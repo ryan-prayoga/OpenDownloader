@@ -7,7 +7,7 @@
 import {
   DEFAULT_SETTINGS, HOST_NAME, addMedia, buildAddMessage, buildListMessage, classifyMedia, cookieHeader, createReplayGuard,
   describeHostError, downloadUrl,
-  headerValue, isPageUrl, mediaFileName, parseQualities, responseSize, shouldIntercept, withPageEntry,
+  headerValue, isPageUrl, mediaContentType, mediaFileName, parseQualities, responseSize, shouldIntercept, withPageEntry,
 } from "./lib/rules.js";
 
 const MENU_LINK = "opendownloader-link";
@@ -149,7 +149,11 @@ function withMedia(tabId, update) {
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    const contentType = headerValue(details.responseHeaders, "content-type");
+    const contentType = mediaContentType({
+      url: details.url,
+      contentType: headerValue(details.responseHeaders, "content-type"),
+      disposition: headerValue(details.responseHeaders, "content-disposition"),
+    });
     const size = responseSize(details.responseHeaders);
     const kind = classifyMedia({ url: details.url, contentType, size });
     if (kind) withMedia(details.tabId, (list) => addMedia(list, { url: details.url, kind, time: Date.now(), size, type: contentType }));

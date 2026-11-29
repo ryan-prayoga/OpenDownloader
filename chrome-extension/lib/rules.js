@@ -191,6 +191,31 @@ export function classifyMedia({ url, contentType, size }) {
   return "file";
 }
 
+/** Tipe "biner apa saja": server penyimpanan (S3 dll.) memakainya juga untuk video. */
+const GENERIC_TYPES = new Set(["", "application/octet-stream", "binary/octet-stream", "application/force-download"]);
+
+const TYPE_BY_EXTENSION = {
+  mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska", ogv: "video/ogg",
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", weba: "audio/webm", wav: "audio/wav", flac: "audio/flac",
+};
+
+/** Nama berkas di `Content-Disposition`; hanya ekstensinya yang dipakai, jadi tanpa decode. */
+function dispositionName(disposition) {
+  const match = /filename\*?\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(String(disposition ?? ""));
+  return (match?.[1] ?? match?.[2])?.trim();
+}
+
+/**
+ * Tipe isi yang dipakai sniffer: tipe biner umum diganti tipe media menurut ekstensi nama berkas
+ * (`Content-Disposition`, kalau tidak ada path URL). Selain itu `contentType` dikembalikan apa adanya.
+ */
+export function mediaContentType({ url, contentType, disposition }) {
+  const type = String(contentType ?? "").split(";")[0].trim().toLowerCase();
+  if (!GENERIC_TYPES.has(type)) return contentType;
+  const extension = fileExtensions(dispositionName(disposition) || url).at(-1);
+  return TYPE_BY_EXTENSION[extension] ?? contentType;
+}
+
 /** Ukuran penuh berkas dari header respons: total di `Content-Range`, kalau tidak ada `Content-Length`. */
 export function responseSize(headers) {
   const range = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(String(headerValue(headers, "content-range") ?? "").trim());
@@ -241,7 +266,9 @@ export function mediaFileName(title, kind, { contentType, url, audioFormat } = {
     .slice(0, 120)
     .trim();
   const extension = kind === "page" && AUDIO_FORMATS.includes(audioFormat) ? audioFormat : kind === "file" ? mediaExtension(contentType, url) : "mp4";
-  return `${cleaned || "video"}.${extension}`;
+  // Judul situs berbagi berkas sering sudah berupa nama berkas.
+  const stem = cleaned.toLowerCase().endsWith(`.${extension}`) ? cleaned.slice(0, -(extension.length + 1)) : cleaned;
+  return `${stem || "video"}.${extension}`;
 }
 
 // ---------------------------------------------------------------- halaman video (yt-dlp)
