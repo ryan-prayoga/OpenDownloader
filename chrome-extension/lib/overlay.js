@@ -93,6 +93,17 @@ export function describeEntry(entry) {
 }
 
 /**
+ * Teks status menu, dan apakah pilihannya dikunci. Terkunci hanya selama daftar kualitas salah satu
+ * halaman video di `media` masih dimuat; host membatasi permintaan itu, jadi kunci selalu lepas.
+ */
+export function menuStatus(media, loading, failed) {
+  const pages = media.filter((entry) => entry.kind === "page");
+  if (pages.some((entry) => loading.has(entry.url))) return { hint: "Loading qualities…", busy: true };
+  if (pages.some((entry) => failed.has(entry.url))) return { hint: "Quality list unavailable", busy: false };
+  return { hint: "Choose what to download", busy: false };
+}
+
+/**
  * Naruh `host` di top layer browser (di atas semua elemen, berapa pun `z-index`-nya). Di antara
  * elemen top layer yang terakhir tampil menang, jadi kalau `point` (titik pada tombol) tertutup,
  * tombol ditampilkan ulang. Tanpa dukungan popover, `z-index` saja yang berlaku.
@@ -133,7 +144,11 @@ const STYLE = `
 .menu button { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent;
   color: #fff; font: inherit; text-align: left; cursor: pointer; }
 .menu button:hover { background: #0a84ff; }
+.menu button[aria-disabled="true"] { opacity: .35; cursor: default; background: transparent; }
 .menu .hint { padding: 4px 10px 2px; color: #98989d; font-size: 11px; }
+.menu .hint[data-busy] { display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: #fff; font-size: 13px; font-weight: 600; }
+.menu .hint[data-busy]::before { content: ""; width: 12px; height: 12px; flex: none; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 `;
 
 function createUi(onPick, loadQualities, onDismiss) {
@@ -152,18 +167,14 @@ function createUi(onPick, loadQualities, onDismiss) {
   const loading = new Set();
   const failed = new Set();
 
-  const hintText = () => {
-    const pages = media.filter((entry) => entry.kind === "page");
-    if (pages.some((entry) => loading.has(entry.url))) return "Loading qualities…";
-    if (pages.some((entry) => failed.has(entry.url))) return "Quality list unavailable";
-    return "Choose what to download";
-  };
-
   function render() {
     entries = menuEntries(media, qualities);
+    const status = menuStatus(media, loading, failed);
     const hint = document.createElement("div");
     hint.className = "hint";
-    hint.textContent = hintText();
+    hint.setAttribute("role", "status");
+    if (status.busy) hint.dataset.busy = "";
+    hint.textContent = status.hint;
     menu.replaceChildren(hint);
     for (const entry of entries) {
       const item = document.createElement("button");
@@ -171,7 +182,10 @@ function createUi(onPick, loadQualities, onDismiss) {
       const kind = document.createElement("span");
       kind.textContent = describeEntry(entry);
       item.append(kind);
-      item.odActivate = () => pick(entry);
+      // `aria-disabled`, bukan `disabled`: klik pada tombol `disabled` tidak menjadi event `click`,
+      // jadi perisai tidak bisa menahannya dari skrip iklan.
+      if (status.busy) item.setAttribute("aria-disabled", "true");
+      else item.odActivate = () => pick(entry);
       menu.append(item);
     }
   }

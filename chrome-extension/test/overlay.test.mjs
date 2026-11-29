@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeEntry, isEligibleVideo, pickVideo, pillLabel, pillPosition, rankMedia, visibleRect } from "../lib/overlay.js";
+import { describeEntry, isEligibleVideo, menuStatus, pickVideo, pillLabel, pillPosition, rankMedia, visibleRect } from "../lib/overlay.js";
 import { formatSize } from "../lib/rules.js";
 
 const MB = 1024 * 1024;
@@ -118,4 +118,14 @@ test("pillLabel shows the type and size of the first entry, like other download 
   assert.equal(pillLabel([entry("a.mpd", "dash")]), "Download · DASH");
   assert.equal(pillLabel([entry("https://youtu.be/x", "page")]), "Download");
   assert.equal(pillLabel([]), "Download");
+});
+
+test("menuStatus locks the menu only while a page's quality list is loading", () => {
+  const media = [entry("https://youtu.be/a", "page"), entry("https://x.com/v.mp4", "file")];
+  const none = new Set();
+  const first = new Set(["https://youtu.be/a"]);
+  assert.deepEqual(menuStatus(media, first, none), { hint: "Loading qualities…", busy: true });
+  assert.deepEqual(menuStatus(media, none, first), { hint: "Quality list unavailable", busy: false }, "gagal: pilihan lain tetap bisa dipakai");
+  assert.deepEqual(menuStatus(media, none, none), { hint: "Choose what to download", busy: false });
+  assert.deepEqual(menuStatus(media, new Set(["https://youtu.be/lama"]), none), { hint: "Choose what to download", busy: false }, "video sebelumnya tidak mengunci");
 });

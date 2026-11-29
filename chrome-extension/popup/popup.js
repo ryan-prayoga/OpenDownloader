@@ -65,15 +65,22 @@ function renderMedia(tab, media) {
       });
       return button;
     };
-    item.append(kind, url, makeButton("Download", entry));
+    const buttons = [makeButton("Download", entry)];
+    item.append(kind, url, ...buttons);
     // Halaman video juga bisa diunduh sebagai audio saja.
     if (entry.kind === "page") {
-      for (const format of AUDIO_FORMATS) item.append(makeButton(format.toUpperCase(), audioVariant(entry, format)));
+      for (const format of AUDIO_FORMATS) buttons.push(makeButton(format.toUpperCase(), audioVariant(entry, format)));
+      item.append(...buttons.slice(1));
       const qualities = document.createElement("div");
-      qualities.className = "qualities";
+      qualities.className = "qualities loading";
+      qualities.setAttribute("role", "status");
       qualities.textContent = "Loading qualities…";
       item.append(qualities);
-      loadQualities(tab, entry, qualities, makeButton);
+      // Dikunci sampai daftar kualitas datang (atau gagal), supaya jelas masih memuat.
+      for (const button of buttons) button.disabled = true;
+      loadQualities(tab, entry, qualities, makeButton).finally(() => {
+        for (const button of buttons) button.disabled = false;
+      });
     }
     list.append(item);
   }
@@ -82,6 +89,7 @@ function renderMedia(tab, media) {
 async function loadQualities(tab, entry, container, makeButton) {
   const reply = await chrome.runtime.sendMessage({ type: "formats", tabId: tab.id, url: entry.url }).catch(() => undefined);
   const list = parseQualities({ ok: true, formats: reply?.formats });
+  container.classList.remove("loading");
   if (list.length === 0) {
     container.textContent = "Quality list unavailable";
     return;
