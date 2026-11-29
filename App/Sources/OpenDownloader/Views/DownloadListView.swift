@@ -62,16 +62,9 @@ struct DownloadListView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .lastTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.largeTitle.bold())
-                Text(subtitle).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-            }
-            Spacer()
-            if !store.showsSelectionBar && !store.visibleItems.isEmpty {
-                Button("Select") { store.startSelecting() }
-                    .help("Tick downloads to delete several at once. ⌘-click and ⇧-click work too.")
-            }
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.largeTitle.bold())
+            Text(subtitle).font(.callout).foregroundStyle(.secondary).monospacedDigit()
         }
         .padding(.bottom, 8)
     }
@@ -115,8 +108,8 @@ struct DownloadListView: View {
                 .disabled(store.activeCount == 0)
             GlassToolbarButton("Resume All", systemImage: "play.fill") { store.resumeAll() }
                 .disabled(store.count(for: .paused) == 0)
-            GlassToolbarButton("Clear Finished", systemImage: "checkmark.circle", showsTitle: false) { askToDeleteCompleted() }
-                .disabled(store.count(for: .completed) == 0)
+            GlassToolbarButton("Select", systemImage: "checklist", showsTitle: false) { store.startSelecting() }
+                .disabled(store.visibleItems.isEmpty)
             GlassToolbarButton("Delete All", systemImage: "trash", showsTitle: false) {
                 ui.pendingDeletion = store.deletionRequestForVisible()
             }
