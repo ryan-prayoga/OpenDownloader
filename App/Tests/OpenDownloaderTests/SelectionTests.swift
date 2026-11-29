@@ -101,6 +101,27 @@ struct SelectionTests {
         #expect(!store.isSelecting && store.selectedIDs.isEmpty)
     }
 
+    @Test("once everything shown is ticked, deselect all unticks it and stays in selection mode")
+    func deselectAll() {
+        let (store, _) = makeStore()
+        store.selection = .category(.video)
+        store.select(1)
+        #expect(!store.allVisibleSelected)
+        store.select(3, .toggle)
+        #expect(store.allVisibleSelected, "yang tersembunyi tidak dihitung")
+        // Bar muncul lewat ⌘-klik, tanpa mode pilih: tidak boleh menghilang saat tanda dilepas.
+        store.deselectAll()
+        #expect(store.selectedIDs.isEmpty && !store.allVisibleSelected)
+        #expect(store.isSelecting && store.showsSelectionBar)
+    }
+
+    @Test("an empty list never counts as all selected")
+    func emptyListIsNotAllSelected() {
+        let (store, _) = makeStore()
+        store.selection = .failed
+        #expect(!store.allVisibleSelected)
+    }
+
     @Test("nothing selected means nothing to delete")
     func empty() {
         let (store, _) = makeStore()

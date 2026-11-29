@@ -131,10 +131,15 @@ struct DownloadListView: View {
                 .monospacedDigit()
                 .padding(.horizontal, 12)
             GlassToolbarDivider()
-            GlassToolbarButton("Select All", systemImage: "checklist") { store.selectAllVisible() }
-                .disabled(store.selectedVisibleCount == store.visibleItems.count)
-                .keyboardShortcut("a")
-            GlassToolbarButton("Delete Selected…", systemImage: "trash") { askToDeleteSelection() }
+            if store.allVisibleSelected {
+                GlassToolbarButton("Deselect All", systemImage: "circle") { store.deselectAll() }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+            } else {
+                GlassToolbarButton("Select All", systemImage: "checklist") { store.selectAllVisible() }
+                    .disabled(store.visibleItems.isEmpty)
+                    .keyboardShortcut("a")
+            }
+            GlassToolbarButton("Delete", systemImage: "trash") { askToDeleteSelection() }
                 .disabled(store.selectedVisibleCount == 0)
                 // Tombol ⌫ mengirim U+007F; `.delete` bawaan SwiftUI (U+0008) tidak cocok dengannya.
                 .keyboardShortcut(KeyEquivalent("\u{7f}"), modifiers: [])

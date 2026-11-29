@@ -134,6 +134,8 @@ final class DownloadStore {
 
     var showsSelectionBar: Bool { isSelecting || selectedVisibleCount > 1 }
 
+    var allVisibleSelected: Bool { !visibleItems.isEmpty && selectedVisibleCount == visibleItems.count }
+
     func select(_ id: UInt64, _ click: SelectionClick = .replace) {
         if click == .range, let anchor = selectionAnchor {
             let order = displayedItems.map(\.id)
@@ -153,6 +155,13 @@ final class DownloadStore {
     func startSelecting() { isSelecting = true }
 
     func selectAllVisible() { selectedIDs = Set(visibleItems.map(\.id)) }
+
+    /// Melepas semua tanda tetapi tetap di mode pilih, juga kalau bar muncul lewat ⌘-klik.
+    func deselectAll() {
+        isSelecting = true
+        selectedIDs = []
+        selectionAnchor = nil
+    }
 
     func endSelecting() {
         isSelecting = false
