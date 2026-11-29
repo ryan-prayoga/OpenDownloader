@@ -41,10 +41,7 @@ struct DownloadListView: View {
                             model: item.cardModel, actions: actions(for: item),
                             isSelected: store.selectedIDs.contains(item.id), isSelecting: store.isSelecting
                         )
-                        .onTapGesture(count: 2) {
-                            if !store.isSelecting { ui.showDownloadWindow(item.id) }
-                        }
-                        .onTapGesture { store.select(item.id, Self.clickKind()) }
+                        .onTapGesture { clicked(item.id) }
                         .contextMenu { contextMenu(for: item) }
                         .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
                     }
@@ -144,6 +141,16 @@ struct DownloadListView: View {
             GlassToolbarDivider()
             GlassToolbarButton("Done", systemImage: "xmark") { store.endSelecting() }
                 .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    /// Satu gesture saja: dengan `onTapGesture(count: 2)` terpisah, SwiftUI menahan klik tunggal
+    /// ratusan milidetik untuk menunggu klik kedua. Klik ganda dibaca dari event-nya.
+    private func clicked(_ id: UInt64) {
+        if !store.isSelecting && NSApp.currentEvent?.clickCount == 2 {
+            ui.showDownloadWindow(id)
+        } else {
+            store.select(id, Self.clickKind())
         }
     }
 
