@@ -67,88 +67,120 @@ struct MenuBarLabel: View {
     }()
 }
 
-/// Popover menu bar: zona drop untuk tautan dan unduhan terbaru beserta kecepatannya.
+/// Popover menu bar: unduhan yang belum selesai dan aksi utama. Tautan bisa diseret ke mana saja di dalamnya.
 struct MenuBarPopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    /// Satu ukuran untuk tepi popover dan jarak antarbagian.
+    private static let inset = GlassMetrics.grid * 2
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Self.inset) {
+            header
+
             if let store = model.store {
-                content(store)
+                downloads(store)
             } else {
                 Text("The download engine is unavailable.")
             }
 
-            Divider()
-
-            HStack {
-                Button("Open Window") {
-                    openWindow(id: "main")
-                    NSApplication.shared.activate(ignoringOtherApps: true)
-                }
-                Spacer()
-                if let store = model.store {
-                    if store.activeCount > 0 {
-                        Button("Pause All") { store.pauseAll() }
-                    } else if store.count(for: .paused) > 0 {
-                        Button("Resume All") { store.resumeAll() }
-                    }
-                }
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-                    .keyboardShortcut("q")
-            }
+            footer
         }
-        .padding(16)
+        .padding(Self.inset)
         .frame(width: 340)
+        .contentShape(Rectangle())
+        .overlay { if model.ui.isMenuDropTargeted { dropHighlight } }
+        .animation(GlassMotion.spring, value: model.ui.isMenuDropTargeted)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let store = model.store else { return false }
+            return DropHandling.handle(urls: urls, into: store)
+        } isTargeted: { model.ui.isMenuDropTargeted = $0 }
+        .dropDestination(for: String.self) { texts, _ in
+            guard let store = model.store else { return false }
+            return DropHandling.handle(text: texts.joined(separator: "\n"), into: store)
+        }
     }
 
-    @ViewBuilder
-    private func content(_ store: DownloadStore) -> some View {
+    private var header: some View {
         HStack {
             Text("OpenDownloader").font(.headline)
             Spacer()
-            Text("\(store.activeCount) active")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            HStack(spacing: 0) { headerButtons }
+                // Tombol ikon punya ruang kosong 12 pt di sekeliling ikonnya. Digeser supaya ikon
+                // paling kanan, bukan bingkai tombolnya, yang sejajar dengan tepi konten.
+                .padding(.trailing, -12)
         }
+        // Tombol 32 pt tidak boleh meninggikan baris judul, supaya jarak atasnya sama dengan sisi lain.
+        .frame(height: Self.inset)
+    }
 
-        dropZone(store)
+    @ViewBuilder
+    private var headerButtons: some View {
+        if let store = model.store {
+            if store.activeCount > 0 {
+                GlassToolbarButton("Pause All", systemImage: "pause.fill", showsTitle: false) { store.pauseAll() }
+            } else if store.count(for: .paused) > 0 {
+                GlassToolbarButton("Resume All", systemImage: "play.fill", showsTitle: false) { store.resumeAll() }
+            }
+        }
+        Button("Settings", systemImage: "gearshape") {
+            openSettings()
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(GlassToolbarButtonStyle())
+        .help("Settings")
+        GlassToolbarButton("Quit", systemImage: "power", showsTitle: false) { NSApplication.shared.terminate(nil) }
+            .keyboardShortcut("q")
+    }
 
+    @ViewBuilder
+    private func downloads(_ store: DownloadStore) -> some View {
         let recent = Array(store.items.filter { $0.snapshot.state != .completed }.reversed().prefix(4))
-        if !recent.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+        if recent.isEmpty {
+            Text("No active downloads")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(recent) { item in miniRow(item) }
             }
         }
     }
 
-    private func dropZone(_ store: DownloadStore) -> some View {
-        let isTargeted = model.ui.isMenuDropTargeted
-        return RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(
-                isTargeted ? Color.accentColor : Color.secondary.opacity(0.5),
-                style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])
-            )
-            .background(
-                (isTargeted ? Color.accentColor.opacity(0.12) : Color.clear),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .frame(height: 64)
-            .overlay {
-                Label("Drop links here", systemImage: "link.badge.plus")
-                    .font(.callout)
-                    .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+    private var footer: some View {
+        // Spacer membuat kapsul selebar konten, sejajar dengan judul dan ikon di atasnya.
+        GlassToolbar {
+            Spacer(minLength: 0)
+            GlassToolbarButton("Add URL", systemImage: "plus") {
+                model.ui.showAddSheet = true
+                openMainWindow()
             }
-            .animation(GlassMotion.spring, value: isTargeted)
-            .dropDestination(for: URL.self) { urls, _ in
-                DropHandling.handle(urls: urls, into: store)
-            } isTargeted: { model.ui.isMenuDropTargeted = $0 }
-            .dropDestination(for: String.self) { texts, _ in
-                DropHandling.handle(text: texts.joined(separator: "\n"), into: store)
-            }
-            .accessibilityLabel("Drop links here to download")
+            .disabled(model.store == nil)
+            Spacer(minLength: 0)
+            GlassToolbarDivider()
+            Spacer(minLength: 0)
+            GlassToolbarButton("Open Window", systemImage: "macwindow") { openMainWindow() }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Penanda yang hanya muncul selagi tautan diseret ke atas popover.
+    private var dropHighlight: some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Color.accentColor, lineWidth: 2)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(6)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+
+    private func openMainWindow() {
+        openWindow(id: "main")
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
     private func miniRow(_ item: DownloadItem) -> some View {
