@@ -1,11 +1,16 @@
 ## Highlights
 
-- OpenDownloader now lives in the menu bar and has no Dock icon. To show the main window, click the menu bar icon and choose **Open Window**.
-- When installed in Applications, it adds itself to Login Items once so it starts when you log in. You can turn this off in **System Settings > General > Login Items**.
-- Completed downloads stay in the list after the app is restarted or updated. Downloads completed in earlier versions were not saved, so they do not appear.
-- Completed downloads are shown as compact rows with full file names.
-- New file icons show the type and format, such as MKV or PDF.
-- Gradient backgrounds in the app and the disk image are now flat colors.
+- The app now uses the current macOS design. Earlier builds were drawn in the older style on recent versions of macOS.
+- The menu bar popover is simpler. You can drag links anywhere onto it.
+- The sidebar and the details panel no longer make the window jump. The sidebar now stays open, and the details panel has a fixed width.
+- Dialogs and Settings share the same buttons and spacing.
+- Select several downloads with the new **Select** button, Command-click or Shift-click, then delete just those.
+- A single click on a download now selects it without a delay.
+- The download window shows its information in a clearer order, and several download windows open side by side when there is room.
+- Fixed HLS and DASH downloads that failed on servers replying with HTTP 206.
+- Extension: the download button stays above page ads, and clicking it no longer lets the page open an ad.
+- Extension: finds videos that a server sends as a generic binary file.
+- Extension: quality choices are locked while the list is loading.
 
 ## Install
 
