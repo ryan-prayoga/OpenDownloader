@@ -105,14 +105,13 @@ struct MenuBarPopoverView: View {
 
     private var header: some View {
         HStack {
-            Text("OpenDownloader").font(.headline)
             Spacer()
             HStack(spacing: 0) { headerButtons }
                 // Tombol ikon punya ruang kosong 12 pt di sekeliling ikonnya. Digeser supaya ikon
                 // paling kanan, bukan bingkai tombolnya, yang sejajar dengan tepi konten.
                 .padding(.trailing, -12)
         }
-        // Tombol 32 pt tidak boleh meninggikan baris judul, supaya jarak atasnya sama dengan sisi lain.
+        // Tombol 32 pt tidak boleh meninggikan baris ini, supaya jarak atasnya sama dengan sisi lain.
         .frame(height: Self.inset)
     }
 
