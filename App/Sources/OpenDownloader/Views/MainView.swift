@@ -8,6 +8,8 @@ struct MainView: View {
     @Bindable var ui: UIState
     let updates: UpdateChecker
 
+    private static let inspectorWidth: CGFloat = 300
+
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { store.lastError != nil && !ui.showAddSheet && ui.pendingDeletion == nil },
@@ -15,16 +17,34 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        // Sidebar kiri permanen: membukanya lagi membuat semua kolom bergeser keluar jendela
+        // lalu meloncat kembali.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             SidebarView(store: store)
-                .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 280)
+                .navigationSplitViewColumnWidth(
+                    min: SidebarWidth.minimum, ideal: SidebarWidth.ideal, max: SidebarWidth.maximum)
+                .toolbar(removing: .sidebarToggle)
         } detail: {
-            DownloadListView(store: store, finish: finish, ui: ui, updates: updates)
+            // Panel kanan biasa, bukan `.inspector`: yang bawaan juga membuat semuanya bergeser
+            // saat dibuka.
+            HStack(spacing: 0) {
+                DownloadListView(store: store, finish: finish, ui: ui, updates: updates)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                if ui.showInspector {
+                    HStack(spacing: 0) {
+                        Divider().ignoresSafeArea()
+                        InspectorView(item: store.selectedItem)
+                            .frame(width: Self.inspectorWidth)
+                            .frame(maxHeight: .infinity)
+                    }
+                    .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(GlassMotion.spring, value: ui.showInspector)
         }
-        .inspector(isPresented: $ui.showInspector) {
-            InspectorView(item: store.selectedItem)
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 380)
-        }
+        // Judul disembunyikan dan tombol ada di toolbar kapsul, jadi latar titlebar hanya jadi pita kosong.
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .sheet(isPresented: $ui.showAddSheet) {
             AddDownloadSheet(store: store, ui: ui)
         }
