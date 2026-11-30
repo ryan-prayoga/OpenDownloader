@@ -73,7 +73,8 @@ struct DownloadListView: View {
             Text("Drop a link here, or press ⌘N to add one.")
         } actions: {
             Button("Add Download…") { ui.showAddSheet = true }
-                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .glassButtons(prominent: true)
         }
     }
 
@@ -225,6 +226,7 @@ private struct FinishBanner: View {
             Button("Cancel") { finish.cancel() }
             Button("Now") { finish.performNow() }
         }
+        .glassButtons()
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .glassSurface(in: Capsule(), tint: .orange)
@@ -255,6 +257,7 @@ private struct ScheduledRow: View {
             Button("Delete", systemImage: "xmark", action: askToDelete)
                 .labelStyle(.iconOnly)
         }
+        .glassButtons()
         .padding(16)
         .glassSurface(in: RoundedRectangle(cornerRadius: GlassMetrics.cardRadius, style: .continuous))
     }

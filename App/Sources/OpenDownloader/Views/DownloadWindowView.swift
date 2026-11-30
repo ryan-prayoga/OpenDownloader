@@ -44,7 +44,7 @@ private struct DownloadDetail: View {
         let card = item.cardModel
         let isActive = card.status != .completed && card.status != .cancelled
         // Urutan menurut kepentingan: berkas apa, sejauh mana, opsi, lalu tindakan.
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: GlassMetrics.dialogSpacing) {
             identity(host: card.host)
 
             VStack(alignment: .leading, spacing: 8) {
@@ -69,7 +69,9 @@ private struct DownloadDetail: View {
 
             buttons(card.status)
         }
-        .padding(20)
+        .controlSize(.large)
+        .glassButtons()
+        .padding(GlassMetrics.dialogInset)
         .sheet(item: $prompt.request) { request in
             DeleteConfirmationView(
                 request: request,

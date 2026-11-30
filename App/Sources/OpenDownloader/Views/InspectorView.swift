@@ -31,7 +31,8 @@ struct InspectorView: View {
                     }
 
                     Button("Show in Finder") { FileActions.reveal(item.destination) }
-                        .controlSize(.regular)
+                        .controlSize(.large)
+                        .glassButtons()
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

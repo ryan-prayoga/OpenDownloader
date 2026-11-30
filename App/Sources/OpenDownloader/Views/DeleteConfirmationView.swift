@@ -1,4 +1,5 @@
 import Combine
+import GlassUI
 import SwiftUI
 
 /// Pilihan di dialog; mulai dari "pertahankan berkas" setiap kali dialog dibuka.
@@ -16,7 +17,7 @@ struct DeleteConfirmationView: View {
     @StateObject private var options = DeleteOptions()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GlassMetrics.dialogSpacing) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "trash").font(.title).foregroundStyle(.red)
                 VStack(alignment: .leading, spacing: 6) {
@@ -29,20 +30,23 @@ struct DeleteConfirmationView: View {
             }
 
             if request.completed > 0 {
-                Toggle(isOn: $options.trashFiles) {
+                VStack(alignment: .leading, spacing: GlassMetrics.grid) {
+                    Toggle(isOn: $options.trashFiles) {
+                        Text(
+                            request.completed == 1
+                                ? "Also move the downloaded file to the Trash"
+                                : "Also move \(request.completed) downloaded files to the Trash")
+                    }
+                    .toggleStyle(.checkbox)
                     Text(
-                        request.completed == 1
-                            ? "Also move the downloaded file to the Trash"
-                            : "Also move \(request.completed) downloaded files to the Trash")
+                        options.trashFiles
+                            ? "You can restore from the Trash until it is emptied."
+                            : "Downloaded files stay on your Mac."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
-                .toggleStyle(.checkbox)
-                Text(
-                    options.trashFiles
-                        ? "You can restore from the Trash until it is emptied."
-                        : "Downloaded files stay on your Mac."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .glassBox()
             }
 
             HStack {
@@ -51,7 +55,9 @@ struct DeleteConfirmationView: View {
                 Button("Delete", role: .destructive) { confirm(options.trashFiles) }
             }
         }
-        .padding(20)
+        .controlSize(.large)
+        .glassButtons()
+        .padding(GlassMetrics.dialogInset)
         .frame(width: 400)
     }
 }

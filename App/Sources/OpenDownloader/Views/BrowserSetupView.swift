@@ -32,17 +32,20 @@ struct BrowserSetupView: View {
             ForEach(state.rows, id: \.browser) { row in
                 LabeledContent(row.browser.name) { label(row.status) }
             }
-            HStack {
-                Button("Set Up Browser Connection") { state.install() }
-                Button("Get the Extension…") { NSWorkspace.shared.open(UpdateChecker.releasesPage) }
+            // Tombol dan petunjuknya satu baris, seperti opsi lain dengan keterangannya.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("Set Up Browser Connection") { state.install() }
+                    Button("Get the Extension…") { NSWorkspace.shared.open(UpdateChecker.releasesPage) }
+                }
+                Text(
+                    state.message.isEmpty
+                        ? "1. Download the extension zip from the releases page and unzip it. 2. In your browser's extensions page, turn on Developer mode and choose Load unpacked. 3. Click Set Up Browser Connection."
+                        : state.message
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
-            Text(
-                state.message.isEmpty
-                    ? "1. Download the extension zip from the releases page and unzip it. 2. In your browser's extensions page, turn on Developer mode and choose Load unpacked. 3. Click Set Up Browser Connection."
-                    : state.message
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .onAppear { state.reload() }
     }

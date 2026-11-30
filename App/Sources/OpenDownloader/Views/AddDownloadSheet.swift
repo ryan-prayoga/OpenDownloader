@@ -1,5 +1,6 @@
 import AppKit
 import CoreBridge
+import GlassUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -10,7 +11,7 @@ struct AddDownloadSheet: View {
     private var linkCount: Int { URLInput.parse(ui.addText).count }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: GlassMetrics.dialogSpacing) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add Download").font(.title2.bold())
                 Text("Paste one or more http or https links, one per line.")
@@ -19,8 +20,9 @@ struct AddDownloadSheet: View {
 
             TextField("https://example.com/file.zip", text: $ui.addText, axis: .vertical)
                 .lineLimit(3...8)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .onSubmit(submit)
+                .glassBox()
 
             if let error = store.lastError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -28,23 +30,9 @@ struct AddDownloadSheet: View {
                     .foregroundStyle(.red)
             }
 
-            Picker("Web video links", selection: $ui.addAudio) {
-                Text("Video").tag(AudioFormat?.none)
-                Text("Audio (M4A)").tag(AudioFormat?.some(.m4a))
-                Text("Audio (MP3)").tag(AudioFormat?.some(.mp3))
-            }
-            .pickerStyle(.segmented)
-            .disabled(ui.scheduleEnabled)
-            .help("Applies to YouTube and similar video pages. Other links download normally.")
+            options
 
-            HStack(spacing: 12) {
-                Toggle("Start at", isOn: $ui.scheduleEnabled)
-                DatePicker("Start time", selection: $ui.scheduleDate, displayedComponents: [.date, .hourAndMinute])
-                    .labelsHidden()
-                    .disabled(!ui.scheduleEnabled)
-            }
-
-            HStack {
+            HStack(spacing: GlassMetrics.grid) {
                 Button("Paste", systemImage: "doc.on.clipboard", action: paste)
                 Button("Import…", systemImage: "doc.text", action: importFile)
                 Text(linkCount == 0 ? "" : "\(linkCount) link\(linkCount == 1 ? "" : "s") found")
@@ -55,13 +43,47 @@ struct AddDownloadSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(ui.scheduleEnabled ? "Schedule" : "Download", action: submit)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .glassButtons(prominent: true)
                     .disabled(linkCount == 0)
             }
         }
-        .padding(24)
+        .controlSize(.large)
+        .glassButtons()
+        .padding(GlassMetrics.dialogInset)
         .frame(width: 500)
         .onAppear { store.lastError = nil }
+    }
+
+    /// Pilihan unduhan dalam satu kotak, seperti kelompok di Settings.
+    private var options: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Web video links")
+                Spacer()
+                Picker("Web video links", selection: $ui.addAudio) {
+                    Text("Video").tag(AudioFormat?.none)
+                    Text("Audio (M4A)").tag(AudioFormat?.some(.m4a))
+                    Text("Audio (MP3)").tag(AudioFormat?.some(.mp3))
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .disabled(ui.scheduleEnabled)
+                .help("Applies to YouTube and similar video pages. Other links download normally.")
+            }
+
+            Divider()
+
+            HStack {
+                Toggle("Start at", isOn: $ui.scheduleEnabled)
+                    .toggleStyle(.checkbox)
+                Spacer()
+                DatePicker("Start time", selection: $ui.scheduleDate, displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .disabled(!ui.scheduleEnabled)
+            }
+        }
+        .glassBox()
     }
 
     private func paste() {

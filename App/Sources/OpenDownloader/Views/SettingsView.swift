@@ -1,4 +1,5 @@
 import AppKit
+import GlassUI
 import SwiftUI
 
 struct SettingsView: View {
@@ -28,38 +29,37 @@ struct SettingsView: View {
                         Button("Choose…", action: chooseFolder)
                     }
                 }
-                Toggle("Sort into folders by type", isOn: $sortIntoCategoryFolders)
-                Text("New downloads go into Video, Audio, Compressed, Programs, Documents, or Other inside the folder above. Missing folders are created.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                // Keterangan ditaruh di dalam label supaya menyatu dengan barisnya, bukan baris sendiri.
+                Toggle(isOn: $sortIntoCategoryFolders) {
+                    Text("Sort into folders by type")
+                    Text("New downloads go into Video, Audio, Compressed, Programs, Documents, or Other inside the folder above. Missing folders are created.")
+                }
                 Stepper(value: $maxConnections, in: AppSettings.connectionRange) {
                     Text("Connections per download: \(maxConnections)")
+                    Text("Changes apply the next time OpenDownloader is opened.")
                 }
-                Picker("Maximum video quality", selection: $maxVideoHeight) {
+                Picker(selection: $maxVideoHeight) {
                     ForEach(AppSettings.videoHeightChoices, id: \.self) { height in
                         Text(Self.qualityTitle(height)).tag(height)
                     }
+                } label: {
+                    Text("Maximum video quality")
+                    Text("Applies to new downloads of web videos (YouTube and similar sites, HLS, DASH). Files are not affected.")
                 }
-                Text("Applies to new downloads of web videos (YouTube and similar sites, HLS, DASH). Files are not affected.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Picker("When all downloads finish", selection: $finishActionRaw) {
+                Picker(selection: $finishActionRaw) {
                     ForEach(FinishAction.allCases) { action in
                         Text(action.title).tag(action.rawValue)
                     }
+                } label: {
+                    Text("When all downloads finish")
+                    Text("You get a 60-second countdown that you can cancel. Shutting down asks for Automation permission the first time.")
                 }
-                Text("You get a 60-second countdown that you can cancel. Shutting down asks for Automation permission the first time.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Connection changes apply the next time OpenDownloader is opened.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             Section("Download Window") {
-                Toggle("Show it when a download completes", isOn: $showCompletionWindow)
-                Text("The default for every download. You can change it for a single download in its window. When off, the window closes when the download completes.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Toggle(isOn: $showCompletionWindow) {
+                    Text("Show it when a download completes")
+                    Text("The default for every download. You can change it for a single download in its window. When off, the window closes when the download completes.")
+                }
             }
             Section("Browser Integration") {
                 if let error = model.ipcError {
@@ -79,6 +79,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .glassButtons()
         // Tinggi tetap supaya muat di layar kecil; isinya bisa digulir.
         .frame(width: 480, height: 640)
         .onChange(of: folderPath) { _, _ in

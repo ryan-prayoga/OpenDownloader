@@ -18,10 +18,10 @@ struct UpdateSettingsView: View {
                     .disabled(updates.state == .checking)
             }
         }
-        Toggle("Check for updates automatically", isOn: $automatic)
-        Text("Asks GitHub for the latest release at most once a day. Nothing is downloaded or installed for you.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        Toggle(isOn: $automatic) {
+            Text("Check for updates automatically")
+            Text("Asks GitHub for the latest release at most once a day. Nothing is downloaded or installed for you.")
+        }
     }
 
     static func summary(_ state: UpdateChecker.State) -> String {
@@ -65,6 +65,7 @@ struct UpdateBanner: View {
             Button("Later") { updates.bannerDismissed = true }
             Button("Download…") { NSWorkspace.shared.open(update.page) }
         }
+        .glassButtons()
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .glassSurface(in: Capsule(), tint: .accentColor)
