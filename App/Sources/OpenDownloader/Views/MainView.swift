@@ -45,6 +45,7 @@ struct MainView: View {
         }
         // Judul disembunyikan dan tombol ada di toolbar kapsul, jadi latar titlebar hanya jadi pita kosong.
         .toolbarBackground(.hidden, for: .windowToolbar)
+        .hidingWindowTitle()
         .sheet(isPresented: $ui.showAddSheet) {
             AddDownloadSheet(store: store, ui: ui)
         }
@@ -70,6 +71,18 @@ struct MainView: View {
         }
         .overlay { if ui.isDropTargeted { DropOverlay() } }
         .animation(GlassMotion.spring, value: ui.isDropTargeted)
+    }
+}
+
+extension View {
+    /// Judul di toolbar. `titleVisibility` saja tidak cukup; di macOS 14 hanya itu yang tersedia.
+    @ViewBuilder
+    fileprivate func hidingWindowTitle() -> some View {
+        if #available(macOS 15.0, *) {
+            toolbar(removing: .title)
+        } else {
+            self
+        }
     }
 }
 

@@ -35,6 +35,8 @@ struct WindowConfigurator: NSViewRepresentable {
                 forName: NSWindow.didUpdateNotification, object: window, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    // SwiftUI memunculkan judul lagi, misalnya setelah sheet ditutup.
+                    if let window = self?.window, window.titleVisibility != .hidden { window.titleVisibility = .hidden }
                     if let content = self?.window?.contentView { self?.keepSidebarOpen(in: content) }
                 }
             }
