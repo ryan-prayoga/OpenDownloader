@@ -32,10 +32,19 @@ HOST_BINARY="$ROOT/rust-core/target/aarch64-apple-darwin/release/opendownloader-
 
 echo "==> swift build -c $CONFIG"
 cd "$ROOT/App"
-swift build -c "$CONFIG" --product OpenDownloader
+# SwiftPM menautkan lewat clang dengan --sysroot, sehingga versi SDK tidak terbaca dan biner
+# dicap "sdk 14.0". macOS lalu menggambarnya dengan tampilan lama (popover bersudut lancip,
+# tombol pra-Liquid Glass). -isysroot membuat linker mencatat versi SDK yang sebenarnya.
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+swift build -c "$CONFIG" --product OpenDownloader \
+  -Xswiftc -Xclang-linker -Xswiftc -isysroot -Xswiftc -Xclang-linker -Xswiftc "$SDK_PATH"
 BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
 BINARY="$BIN_DIR/OpenDownloader"
 [[ -x "$BINARY" ]] || { echo "Biner tidak ditemukan: $BINARY" >&2; exit 1; }
+# Tanpa `grep -q`: di bawah pipefail ia bisa menutup pipa lebih dulu dan membuat otool gagal palsu.
+otool -l "$BINARY" | grep "^ *sdk $SDK_VERSION\$" >/dev/null \
+  || { echo "Biner tidak dicap SDK $SDK_VERSION; tampilannya akan memakai gaya lama." >&2; exit 1; }
 
 APP="$ROOT/build/OpenDownloader.app"
 rm -rf "$APP"
