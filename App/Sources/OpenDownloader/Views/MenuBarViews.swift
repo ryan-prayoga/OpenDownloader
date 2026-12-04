@@ -72,6 +72,7 @@ struct MenuBarPopoverView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     /// Satu ukuran untuk tepi popover dan jarak antarbagian.
     private static let inset = GlassMetrics.grid * 2
@@ -136,19 +137,51 @@ struct MenuBarPopoverView: View {
             .keyboardShortcut("q")
     }
 
+    /// Unduhan yang belum selesai, lalu beberapa yang baru selesai supaya bisa langsung dibuka.
     @ViewBuilder
     private func downloads(_ store: DownloadStore) -> some View {
-        let recent = Array(store.items.filter { $0.snapshot.state != .completed }.reversed().prefix(4))
-        if recent.isEmpty {
-            Text("No active downloads")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(recent) { item in miniRow(item) }
+        let newestFirst = store.items.reversed()
+        let active = Array(newestFirst.filter { $0.snapshot.state != .completed }.prefix(Self.maxActive))
+        let finished = Array(newestFirst.filter { $0.snapshot.state == .completed }.prefix(Self.maxFinished))
+        VStack(alignment: .leading, spacing: 12) {
+            if active.isEmpty {
+                Text("No active downloads")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ForEach(active) { item in MenuDownloadRow(item: item, actions: actions(for: item, in: store)) }
+            }
+            if !finished.isEmpty {
+                Divider()
+                Text("Recently Completed")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(finished) { item in MenuDownloadRow(item: item, actions: actions(for: item, in: store)) }
             }
         }
+        .animation(GlassMotion.spring, value: active.map(\.id) + finished.map(\.id))
+    }
+
+    private static let maxActive = 4
+    private static let maxFinished = 3
+
+    private func actions(for item: DownloadItem, in store: DownloadStore) -> MenuDownloadRow.Actions {
+        MenuDownloadRow.Actions(
+            pause: { store.pause(item.id) },
+            resume: { store.resume(item.id) },
+            showWindow: {
+                dismiss()
+                model.ui.showDownloadWindow(item.id)
+            },
+            open: {
+                dismiss()
+                FileActions.open(item.destination)
+            },
+            reveal: {
+                dismiss()
+                FileActions.reveal(item.destination)
+            })
     }
 
     private var footer: some View {
@@ -182,17 +215,85 @@ struct MenuBarPopoverView: View {
         openWindow(id: "main")
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
+}
 
-    private func miniRow(_ item: DownloadItem) -> some View {
+/// Satu baris unduhan di popover: nama, progres, dan aksi yang tidak butuh jendela utama.
+private struct MenuDownloadRow: View {
+    struct Actions {
+        var pause: () -> Void
+        var resume: () -> Void
+        var showWindow: () -> Void
+        var open: () -> Void
+        var reveal: () -> Void
+    }
+
+    let item: DownloadItem
+    let actions: Actions
+
+    private static let buttonSize: CGFloat = 26
+
+    var body: some View {
         let card = item.cardModel
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(item.title).font(.callout).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 8)
-                Text(card.status == .downloading ? Formatting.speed(card.speedBytesPerSecond) : "")
+        HStack(spacing: 10) {
+            FileTypeIcon(fileName: item.title, size: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(item.title).font(.callout).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    if card.status == .downloading {
+                        Text(Formatting.speed(card.speedBytesPerSecond))
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                if card.status != .completed {
+                    ProgressBarView(fraction: card.fraction, status: card.status)
+                }
+                Text(card.detail())
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .lineLimit(1).truncationMode(.tail)
             }
-            ProgressBarView(fraction: card.fraction, status: card.status)
+            HStack(spacing: GlassMetrics.subGrid) { buttons(card.status) }
         }
+        .contentShape(Rectangle())
+        .contextMenu { menu(card.status) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(item.title)
+        .accessibilityValue(card.detail())
+    }
+
+    @ViewBuilder
+    private func buttons(_ status: DownloadStatus) -> some View {
+        switch status {
+        case .downloading:
+            iconButton("Pause", "pause.fill", actions.pause)
+            iconButton("Show Download Window", "macwindow", actions.showWindow)
+        case .paused:
+            iconButton("Resume", "play.fill", actions.resume)
+            iconButton("Show Download Window", "macwindow", actions.showWindow)
+        case .failed:
+            iconButton("Retry", "arrow.clockwise", actions.resume)
+            iconButton("Show Download Window", "macwindow", actions.showWindow)
+        case .completed:
+            iconButton("Open", "arrow.up.forward.app", actions.open)
+            iconButton("Show in Finder", "magnifyingglass", actions.reveal)
+        case .cancelled:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func menu(_ status: DownloadStatus) -> some View {
+        if status == .completed {
+            Button("Open", action: actions.open)
+        }
+        Button("Show in Finder", action: actions.reveal)
+        Button("Show Download Window", action: actions.showWindow)
+    }
+
+    private func iconButton(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(GlassIconButtonStyle(size: Self.buttonSize))
+            .help(Text(title))
+            .accessibilityLabel(Text(title))
     }
 }

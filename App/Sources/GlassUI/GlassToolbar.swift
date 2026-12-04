@@ -85,22 +85,29 @@ public struct GlassToolbarButtonStyle: ButtonStyle {
     }
 }
 
-/// Tombol ikon bulat 32 pt untuk aksi di dalam kartu.
-struct GlassIconButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        StyledLabel(configuration: configuration)
+/// Tombol ikon bulat untuk aksi di dalam kartu; bawaannya 32 pt, lebih kecil untuk baris padat.
+public struct GlassIconButtonStyle: ButtonStyle {
+    private let size: CGFloat
+
+    public init(size: CGFloat = GlassMetrics.toolbarTarget) {
+        self.size = size
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        StyledLabel(configuration: configuration, size: size)
     }
 
     private struct StyledLabel: View {
         let configuration: ButtonStyleConfiguration
+        let size: CGFloat
         @StateObject private var hover = HoverState()
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: size * 0.44, weight: .semibold))
                 .foregroundStyle(isEnabled ? .primary : .tertiary)
-                .frame(width: GlassMetrics.toolbarTarget, height: GlassMetrics.toolbarTarget)
+                .frame(width: size, height: size)
                 .background(
                     Circle().fill(.primary.opacity(configuration.isPressed ? 0.18 : (hover.isHovering ? 0.10 : 0.05)))
                 )
