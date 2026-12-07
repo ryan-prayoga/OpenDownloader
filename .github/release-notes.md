@@ -1,9 +1,6 @@
 ## Highlights
 
-- Gofile links now download directly, without opening a browser. OpenDownloader signs in to the share page in the background and hands the session to the download engine.
-- You get a notification when a download fails.
-- The menu bar popover can clear finished downloads. Each completed row has a remove button, and **Clear All** empties the list. This only hides them from the popover; the main window and your files are untouched.
-- The main window toolbar switches to icon-only buttons when the window is narrow, instead of wrapping labels letter by letter.
+- The menu bar popover footer is centered: **Add URL** and **Open Window** share the width equally, with the divider in the middle.
 
 ## Install
 
