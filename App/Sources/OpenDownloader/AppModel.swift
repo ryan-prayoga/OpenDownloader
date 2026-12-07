@@ -65,6 +65,7 @@ final class AppModel {
                 finish.update(active: active, paused: paused, action: settings.finishAction)
                 finish.tick()
             }
+            store.sessionResolver = GofileSessionResolver()
             store.onStarted = { [downloadWindows] id in downloadWindows.present(id) }
             store.showCompletionWindowByDefault = settings.showCompletionWindow
             store.sortsIntoCategoryFolders = settings.sortIntoCategoryFolders
