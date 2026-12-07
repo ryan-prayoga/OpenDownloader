@@ -1,6 +1,8 @@
 ## Highlights
 
-- The menu bar popover footer is centered: **Add URL** and **Open Window** share the width equally, with the divider in the middle.
+- **Gofile links download on their own.** Paste a `store*.gofile.io/download/...` link and OpenDownloader opens the page in a hidden web view to get the session gofile requires, then downloads the file. Before, these links failed because the server answered with a web page.
+- **No more HTTP 429 on gofile.** Gofile allows only a few simultaneous connections, so downloads from it now use at most 4 at a time, including downloads resumed from an older plan.
+- Toolbar buttons fall back to icons when the window is too narrow, instead of wrapping their labels.
 
 ## Install
 
