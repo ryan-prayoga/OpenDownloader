@@ -41,6 +41,9 @@ final class DownloadStore {
     /// Dipanggil sekali per unduhan saat statusnya menjadi `completed`.
     @ObservationIgnored var onCompleted: ((DownloadItem) -> Void)?
 
+    /// Dipanggil sekali setiap unduhan berpindah ke `failed` (juga saat gagal lagi setelah dicoba ulang).
+    @ObservationIgnored var onFailed: ((DownloadItem) -> Void)?
+
     /// Dipanggil setelah setiap `refresh()` dengan item yang tampil.
     @ObservationIgnored var onRefresh: (([DownloadItem]) -> Void)?
 
@@ -437,12 +440,14 @@ final class DownloadStore {
     private func synchronizeDownloads(notify: Bool) {
         var updated = restoredItems
         var completions: [DownloadItem] = []
+        var failures: [DownloadItem] = []
 
         for snapshot in engine.snapshots() {
             guard let url = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
 
             let item = DownloadItem(sourceHost: url.host(percentEncoded: false), snapshot: snapshot)
             if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
+            if snapshot.state == .failed, knownStates[snapshot.id] != .failed { failures.append(item) }
             knownStates[snapshot.id] = snapshot.state
             if snapshot.state != .cancelled { updated.append(item) }
         }
@@ -457,6 +462,7 @@ final class DownloadStore {
         saveHistory()
         guard notify else { return }
         completions.forEach { onCompleted?($0) }
+        failures.forEach { onFailed?($0) }
         onRefresh?(updated)
     }
 

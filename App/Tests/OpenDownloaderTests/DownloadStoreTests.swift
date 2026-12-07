@@ -243,6 +243,23 @@ struct DownloadStoreTests {
         #expect(store.items[0].snapshot.errorMessage == "boom")
     }
 
+    @Test("failure is reported once, and again only after a new failure")
+    func failureNotifiesOnce() {
+        let (store, engine) = makeStore()
+        var failed: [String?] = []
+        store.onFailed = { failed.append($0.snapshot.errorMessage) }
+        store.add(urlString: "https://x.com/a.bin")
+        engine.update(1, state: .failed, error: .some("boom"))
+        store.refresh()
+        store.refresh()
+        #expect(failed == ["boom"])
+        engine.update(1, state: .downloading)
+        store.refresh()
+        engine.update(1, state: .failed, error: .some("again"))
+        store.refresh()
+        #expect(failed == ["boom", "again"])
+    }
+
     @Test("active count and total speed only include downloading items")
     func totals() {
         let (store, engine) = makeStore()

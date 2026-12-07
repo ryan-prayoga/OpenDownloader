@@ -43,6 +43,17 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(request)
     }
 
+    func notifyFailed(_ item: DownloadItem) {
+        guard isAvailable else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Download failed"
+        let reason = item.snapshot.errorMessage.flatMap { $0.isEmpty ? nil : $0 }
+        content.body = reason.map { "\(item.title) — \($0)" } ?? item.title
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "download-failed-\(item.id)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
     // MARK: UNUserNotificationCenterDelegate
 
     /// Tetap tampilkan banner saat aplikasi sedang di depan.

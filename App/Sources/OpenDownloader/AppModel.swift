@@ -73,6 +73,9 @@ final class AppModel {
                 downloadWindows.completed(item.id, show: store?.showsCompletionWindow(item.id) ?? false)
                 if settings.notificationsEnabled { notifications.notifyCompleted(item) }
             }
+            store.onFailed = { [notifications, settings] item in
+                if settings.notificationsEnabled { notifications.notifyFailed(item) }
+            }
             self.engine = engine
             self.store = store
             store.startPolling()
