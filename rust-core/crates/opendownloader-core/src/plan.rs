@@ -46,9 +46,29 @@ pub fn plan_segments(total: u64, max_segments: u32, min_segment_size: u64) -> Ve
         .collect()
 }
 
+/// Koneksi paralel maksimum yang diterima host tertentu. `None` = tidak ada batas khusus.
+///
+/// Gofile membalas 429 begitu lebih dari beberapa koneksi aktif per klien: diukur 4 koneksi
+/// bersamaan lolos semua, 8 koneksi bersamaan menghasilkan 429 pada 3 dari 8.
+pub fn host_connection_cap(url: &str) -> Option<usize> {
+    let host = url::Url::parse(url).ok()?.host_str()?.to_ascii_lowercase();
+    (host == "gofile.io" || host.ends_with(".gofile.io")).then_some(GOFILE_CONNECTIONS)
+}
+
+const GOFILE_CONNECTIONS: usize = 4;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gofile_hosts_are_capped_and_others_are_not() {
+        assert_eq!(host_connection_cap("https://store10.gofile.io/download/web/x/a.7z"), Some(4));
+        assert_eq!(host_connection_cap("https://GOFILE.io/d/x"), Some(4));
+        assert_eq!(host_connection_cap("https://gofile.io.evil.test/a"), None);
+        assert_eq!(host_connection_cap("https://example.com/a.bin"), None);
+        assert_eq!(host_connection_cap("bukan url"), None);
+    }
 
     const MIB: u64 = 1024 * 1024;
 

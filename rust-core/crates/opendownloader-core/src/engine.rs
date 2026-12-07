@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT_ENCODING, IF_RANGE, RANGE};
+use tokio::sync::Semaphore;
 use tokio::task::{spawn_blocking, JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -386,7 +387,11 @@ impl Engine {
         progress.set_segments(record.segments.iter().map(|s| s.range).collect(), Arc::clone(&seg_received));
 
         let stop = cancel.child_token();
+        // Segmen tetap dipecah sebanyak rencana (juga pada resume), tapi host yang membatasi
+        // koneksi bersamaan hanya dilayani sebanyak batasnya.
+        let gate_size = crate::plan::host_connection_cap(&job.info.final_url).unwrap_or(Semaphore::MAX_PERMITS);
         let ctx = Arc::new(SegmentContext {
+            gate: Semaphore::new(gate_size),
             client: self.client.clone(),
             url: job.info.final_url.clone(),
             headers: job.headers.clone(),
@@ -672,6 +677,8 @@ fn prepare_segments(
 
 /// Keadaan bersama semua tugas segmen satu unduhan.
 struct SegmentContext {
+    /// Membatasi segmen yang mengunduh bersamaan.
+    gate: Semaphore,
     client: reqwest::Client,
     url: String,
     headers: RequestHeaders,
@@ -692,6 +699,10 @@ impl SegmentContext {
     /// Unduh satu segmen sampai lengkap, mencoba ulang dari byte terakhir yang tertulis.
     /// Kembali `Ok(())` juga saat dihentikan; kelengkapan dinilai dari `seg_done`.
     async fn fetch_segment(&self, seg: SegmentRange) -> Result<()> {
+        let _permit = tokio::select! {
+            permit = self.gate.acquire() => permit.map_err(|_| Error::Network("antrean segmen ditutup".to_owned()))?,
+            _ = self.stop.cancelled() => return Ok(()),
+        };
         let slot = &self.seg_done[seg.index as usize];
         let mut failures = 0u32;
         loop {
