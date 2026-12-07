@@ -1,7 +1,9 @@
 ## Highlights
 
-- The menu bar popover now has controls for each download. Pause, resume or retry a download, or open its download window, without opening the main window.
-- The popover lists your last three completed downloads. Open the file or show it in Finder from there.
+- Gofile links now download directly, without opening a browser. OpenDownloader signs in to the share page in the background and hands the session to the download engine.
+- You get a notification when a download fails.
+- The menu bar popover can clear finished downloads. Each completed row has a remove button, and **Clear All** empties the list. This only hides them from the popover; the main window and your files are untouched.
+- The main window toolbar switches to icon-only buttons when the window is narrow, instead of wrapping labels letter by letter.
 
 ## Install
 
