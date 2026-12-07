@@ -10,11 +10,33 @@ public struct GlassToolbar<Content: View>: View {
 
     public var body: some View {
         GlassGroup(spacing: GlassMetrics.grid) {
-            HStack(spacing: GlassMetrics.subGrid) { content }
-                .padding(.horizontal, GlassMetrics.grid)
-                .padding(.vertical, 6)
-                .glassSurface(in: Capsule())
+            // Utamakan tombol berlabel; kalau lebarnya tidak cukup, pakai ikon saja
+            // daripada membiarkan label terpecah per huruf.
+            ViewThatFits(in: .horizontal) {
+                bar.environment(\.glassToolbarCompact, false)
+                bar.environment(\.glassToolbarCompact, true)
+            }
         }
+    }
+
+    private var bar: some View {
+        HStack(spacing: GlassMetrics.subGrid) { content }
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, GlassMetrics.grid)
+            .padding(.vertical, 6)
+            .glassSurface(in: Capsule())
+    }
+}
+
+private struct GlassToolbarCompactKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Benar saat toolbar terlalu sempit untuk label tombol.
+    var glassToolbarCompact: Bool {
+        get { self[GlassToolbarCompactKey.self] }
+        set { self[GlassToolbarCompactKey.self] = newValue }
     }
 }
 
@@ -31,6 +53,7 @@ public struct GlassToolbarButton: View {
     private let systemImage: String
     private let showsTitle: Bool
     private let action: () -> Void
+    @Environment(\.glassToolbarCompact) private var compact
 
     public init(
         _ title: LocalizedStringKey, systemImage: String, showsTitle: Bool = true,
@@ -44,8 +67,8 @@ public struct GlassToolbarButton: View {
 
     public var body: some View {
         Button(action: action) {
-            if showsTitle {
-                Label(title, systemImage: systemImage).labelStyle(.titleAndIcon)
+            if showsTitle && !compact {
+                Label(title, systemImage: systemImage).labelStyle(.titleAndIcon).lineLimit(1)
             } else {
                 Label(title, systemImage: systemImage).labelStyle(.iconOnly)
             }
