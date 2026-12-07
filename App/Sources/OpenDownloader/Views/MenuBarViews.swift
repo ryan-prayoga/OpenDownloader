@@ -142,7 +142,9 @@ struct MenuBarPopoverView: View {
     private func downloads(_ store: DownloadStore) -> some View {
         let newestFirst = store.items.reversed()
         let active = Array(newestFirst.filter { $0.snapshot.state != .completed }.prefix(Self.maxActive))
-        let finished = Array(newestFirst.filter { $0.snapshot.state == .completed }.prefix(Self.maxFinished))
+        let finished = Array(
+            newestFirst.filter { $0.snapshot.state == .completed && !store.menuHidden.contains($0.id) }
+                .prefix(Self.maxFinished))
         VStack(alignment: .leading, spacing: 12) {
             if active.isEmpty {
                 Text("No active downloads")
@@ -154,9 +156,17 @@ struct MenuBarPopoverView: View {
             }
             if !finished.isEmpty {
                 Divider()
-                Text("Recently Completed")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text("Recently Completed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear All") { store.hideCompletedFromMenu() }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .help("Clear this list. Downloads stay in the main window.")
+                }
                 ForEach(finished) { item in MenuDownloadRow(item: item, actions: actions(for: item, in: store)) }
             }
         }
@@ -181,7 +191,8 @@ struct MenuBarPopoverView: View {
             reveal: {
                 dismiss()
                 FileActions.reveal(item.destination)
-            })
+            },
+            remove: { store.hideFromMenu(item.id) })
     }
 
     private var footer: some View {
@@ -225,6 +236,7 @@ private struct MenuDownloadRow: View {
         var showWindow: () -> Void
         var open: () -> Void
         var reveal: () -> Void
+        var remove: () -> Void
     }
 
     let item: DownloadItem
@@ -276,6 +288,7 @@ private struct MenuDownloadRow: View {
         case .completed:
             iconButton("Open", "arrow.up.forward.app", actions.open)
             iconButton("Show in Finder", "magnifyingglass", actions.reveal)
+            iconButton("Remove from List", "xmark", actions.remove)
         case .cancelled:
             EmptyView()
         }
@@ -288,6 +301,10 @@ private struct MenuDownloadRow: View {
         }
         Button("Show in Finder", action: actions.reveal)
         Button("Show Download Window", action: actions.showWindow)
+        if status == .completed {
+            Divider()
+            Button("Remove from List", action: actions.remove)
+        }
     }
 
     private func iconButton(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {

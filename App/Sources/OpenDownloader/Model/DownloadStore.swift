@@ -57,6 +57,12 @@ final class DownloadStore {
     /// langsung, tanpa membuka ulang aplikasi.
     @ObservationIgnored var maxVideoHeight: UInt32?
 
+    /// Unduhan selesai yang disembunyikan dari popover menu bar. Hanya memengaruhi popover.
+    private(set) var menuHidden: Set<UInt64> = []
+
+    /// Mengambil sesi browser untuk situs yang menolak permintaan tanpa itu (gofile). `nil` = tidak ada.
+    @ObservationIgnored var sessionResolver: (any DownloadSessionResolving)?
+
     @ObservationIgnored private let engine: any DownloadEngineProtocol
     @ObservationIgnored private let fileExists: (URL) -> Bool
     @ObservationIgnored private let trashFile: (URL) throws -> Void
@@ -95,7 +101,9 @@ final class DownloadStore {
                 let saved = try JSONDecoder().decode([CompletedDownload].self, from: Data(contentsOf: historyURL))
                 // Engine mengulang ID dari 1. Riwayat memakai ID dari ujung rentang yang lain.
                 restoredItems = saved.enumerated().map { index, entry in
-                    entry.item(id: UInt64(Int64.max) - UInt64(index))
+                    let id = UInt64(Int64.max) - UInt64(index)
+                    if entry.hiddenFromMenu == true { menuHidden.insert(id) }
+                    return entry.item(id: id)
                 }
                 items = restoredItems
             } catch CocoaError.fileReadNoSuchFile {
@@ -222,6 +230,10 @@ final class DownloadStore {
 
     @discardableResult
     func add(url: URL, audio: AudioFormat? = nil) -> Bool {
+        if let resolver = sessionResolver, let link = GofileLink(url: url) {
+            addAfterResolvingSession(link, with: resolver)
+            return true
+        }
         do {
             _ = try performAdd(url: url, suggestedName: nil, headers: [], audio: audio)
             lastError = nil
@@ -229,6 +241,22 @@ final class DownloadStore {
         } catch {
             lastError = Self.message(for: error)
             return false
+        }
+    }
+
+    /// Tautan yang butuh sesi browser: buka sesinya dulu (beberapa detik), baru serahkan ke engine.
+    /// Kegagalannya dilaporkan lewat `lastError`.
+    private func addAfterResolvingSession(_ link: GofileLink, with resolver: any DownloadSessionResolving) {
+        Task { [weak self] in
+            do {
+                let cookie = try await resolver.cookieHeader(for: link)
+                guard let self else { return }
+                _ = try self.performAdd(
+                    url: link.downloadURL, suggestedName: nil, headers: [HeaderField(name: "Cookie", value: cookie)])
+                self.lastError = nil
+            } catch {
+                self?.lastError = Self.message(for: error)
+            }
         }
     }
 
@@ -373,6 +401,23 @@ final class DownloadStore {
         deletionRequest(downloads: visibleItems.map(\.id), scheduled: selection == .all ? scheduled.map(\.id) : [])
     }
 
+    /// Sembunyikan satu unduhan selesai dari popover menu bar. Tetap ada di jendela utama dan berkasnya utuh.
+    func hideFromMenu(_ id: UInt64) {
+        guard item(id)?.snapshot.state == .completed, !menuHidden.contains(id) else { return }
+        menuHidden.insert(id)
+        historyNeedsSave = true
+        saveHistory()
+    }
+
+    /// Sembunyikan semua unduhan selesai dari popover, bukan hanya yang tampil di sana.
+    func hideCompletedFromMenu() {
+        let ids = items.filter { $0.snapshot.state == .completed }.map(\.id).filter { !menuHidden.contains($0) }
+        guard !ids.isEmpty else { return }
+        menuHidden.formUnion(ids)
+        historyNeedsSave = true
+        saveHistory()
+    }
+
     /// Dijalankan setelah pengguna mengonfirmasi. Status dibaca ulang karena unduhan bisa selesai
     /// selagi dialog terbuka. `trashFiles` hanya mengenai unduhan yang sudah selesai.
     func delete(_ request: DeletionRequest, trashFiles: Bool) {
@@ -469,7 +514,8 @@ final class DownloadStore {
     private func saveHistory() {
         guard historyNeedsSave, let historyURL else { return }
         do {
-            let completed = items.filter { $0.snapshot.state == .completed }.map(CompletedDownload.init)
+            let completed = items.filter { $0.snapshot.state == .completed }
+                .map { CompletedDownload($0, hiddenFromMenu: menuHidden.contains($0.id)) }
             try JSONEncoder().encode(completed).write(to: historyURL, options: .atomic)
             historyNeedsSave = false
         } catch {

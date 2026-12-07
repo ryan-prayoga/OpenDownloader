@@ -360,6 +360,48 @@ struct DownloadStoreTests {
         #expect(store.deletionRequest(downloads: [1])?.title == "Delete “done.bin”?")
     }
 
+    @Test("hiding completed from the menu leaves the main list, files and unfinished downloads alone")
+    func hideCompletedFromMenu() {
+        var trashed: [URL] = []
+        let (store, engine) = storeForDeletion { trashed.append($0) }
+        engine.update(3, state: .completed)
+        store.refresh()
+        store.hideCompletedFromMenu()
+        #expect(store.menuHidden == [1, 3])
+        #expect(store.items.map(\.id) == [1, 2, 3])
+        #expect(trashed.isEmpty && !engine.calls.contains { $0.hasPrefix("cancel") })
+    }
+
+    @Test("hiding one item from the menu ignores unfinished downloads")
+    func hideOneFromMenu() {
+        let (store, _) = storeForDeletion { _ in }
+        store.hideFromMenu(2)
+        #expect(store.menuHidden.isEmpty)
+        store.hideFromMenu(1)
+        #expect(store.menuHidden == [1] && store.items.count == 3)
+    }
+
+    @Test("a download hidden from the menu stays hidden across restarts but remains in the list")
+    func hiddenFromMenuPersists() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = directory.appendingPathComponent("history.json")
+        let engine = FakeEngine()
+        let store = DownloadStore(engine: engine, downloadsFolder: directory, historyURL: history)
+        store.add(urlString: "https://example.com/a.bin")
+        store.add(urlString: "https://example.com/b.bin")
+        engine.update(1, state: .completed)
+        engine.update(2, state: .completed)
+        store.refresh()
+        store.hideFromMenu(1)
+
+        let reopened = DownloadStore(engine: FakeEngine(), downloadsFolder: directory, historyURL: history)
+        #expect(reopened.items.count == 2)
+        let hidden = reopened.items.filter { reopened.menuHidden.contains($0.id) }
+        #expect(hidden.map(\.title) == ["a.bin"])
+    }
+
     @Test("deleting without files keeps every finished file and cancels only unfinished downloads")
     func deleteKeepingFiles() throws {
         var trashed: [URL] = []

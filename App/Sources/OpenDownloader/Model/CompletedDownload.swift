@@ -7,8 +7,11 @@ struct CompletedDownload: Codable {
     let sourceHost: String?
     let totalBytes: UInt64?
     let downloadedBytes: UInt64
+    /// `nil` di riwayat lama; dibaca sebagai tidak disembunyikan.
+    let hiddenFromMenu: Bool?
 
-    init(_ item: DownloadItem) {
+    init(_ item: DownloadItem, hiddenFromMenu: Bool = false) {
+        self.hiddenFromMenu = hiddenFromMenu ? true : nil
         path = item.snapshot.destPath
         sourceHost = item.sourceHost
         totalBytes = item.snapshot.totalBytes
