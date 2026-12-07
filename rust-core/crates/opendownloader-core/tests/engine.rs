@@ -578,3 +578,84 @@ async fn resume_needs_ranges_a_known_size_and_a_validator() {
     assert_eq!(reported_resumability(|c| c.etag = None).await, Some(false), "tanpa validator");
     assert_eq!(reported_resumability(|c| c.support_ranges = false).await, Some(false), "tanpa Range");
 }
+
+#[tokio::test]
+async fn a_host_that_limits_connections_is_learned_not_failed() {
+    // Cukup lambat supaya koneksi saling tumpang tindih; server hanya melayani 3 sekaligus.
+    let body = pattern(2 * 1024 * 1024);
+    let mut cfg = ServerConfig::new(body.clone());
+    cfg.chunk_size = 16 * 1024;
+    cfg.chunk_delay = Duration::from_millis(4);
+    cfg.concurrency_limit = Some(3);
+    let engine_cfg = EngineConfig { max_segments: 8, min_segment_size: 128 * KIB as u64, ..test_config() };
+    let harness = Harness::with_config(cfg, engine_cfg).await;
+
+    let (result, _) = harness.run(harness.request()).await;
+
+    assert!(matches!(result, Ok(Outcome::Completed { .. })), "hasil: {result:?}");
+    assert_eq!(std::fs::read(harness.dest()).unwrap(), body);
+    assert!(harness.server.rejected() > 0, "server harus benar-benar menolak sebagian koneksi");
+}
+
+#[tokio::test]
+async fn a_host_without_a_connection_limit_is_never_throttled_and_starts_with_four_connections() {
+    let body = pattern(2 * 1024 * 1024);
+    let mut cfg = ServerConfig::new(body.clone());
+    cfg.chunk_delay = Duration::from_millis(2);
+    let engine_cfg = EngineConfig { max_segments: 8, min_segment_size: 128 * KIB as u64, ..test_config() };
+    let harness = Harness::with_config(cfg, engine_cfg).await;
+
+    let (result, _) = harness.run(harness.request()).await;
+
+    assert!(matches!(result, Ok(Outcome::Completed { .. })), "hasil: {result:?}");
+    assert_eq!(std::fs::read(harness.dest()).unwrap(), body);
+    assert_eq!(harness.server.rejected(), 0);
+    assert_eq!(harness.server.max_concurrent(), 4, "kontak pertama: slow start, belum 8 sekaligus");
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+#[tokio::test]
+async fn what_was_learned_is_saved_and_the_next_download_does_not_hit_the_limit_again() {
+    let body = pattern(2 * 1024 * 1024);
+    let mut cfg = ServerConfig::new(body.clone());
+    cfg.chunk_delay = Duration::from_millis(4);
+    cfg.concurrency_limit = Some(3);
+    let engine_cfg = EngineConfig { max_segments: 8, min_segment_size: 128 * KIB as u64, ..test_config() };
+    let harness = Harness::with_config(cfg, engine_cfg).await;
+
+    let (first, _) = harness.run(harness.request()).await;
+    assert!(matches!(first, Ok(Outcome::Completed { .. })), "hasil: {first:?}");
+    let rejected_after_first = harness.server.rejected();
+    assert!(rejected_after_first > 0);
+
+    let key = format!("127.0.0.1:{}", harness.server.addr.port());
+    let (limit, ceiling) = harness.store.host_limit(&key, unix_now(), 3600).unwrap().expect("batas tersimpan");
+    assert!(limit <= 3 && ceiling >= 4, "batas yang dipelajari ({limit}, {ceiling}) harus mengapit 3");
+
+    let mut request = harness.request();
+    request.dest = harness.dir.path().join("second.bin");
+    let (second, _) = harness.run(request).await;
+    assert!(matches!(second, Ok(Outcome::Completed { .. })), "hasil: {second:?}");
+    assert_eq!(harness.server.rejected(), rejected_after_first, "unduhan kedua mulai dari batas yang sudah diketahui");
+}
+
+#[tokio::test]
+async fn retry_after_from_the_server_is_honoured() {
+    let body = pattern(2 * 1024 * 1024);
+    let mut cfg = ServerConfig::new(body.clone());
+    cfg.chunk_delay = Duration::from_millis(4);
+    cfg.concurrency_limit = Some(3);
+    cfg.retry_after = Some(1);
+    let engine_cfg = EngineConfig { max_segments: 8, min_segment_size: 128 * KIB as u64, ..test_config() };
+    let harness = Harness::with_config(cfg, engine_cfg).await;
+
+    let started = std::time::Instant::now();
+    let (result, _) = harness.run(harness.request()).await;
+
+    assert!(matches!(result, Ok(Outcome::Completed { .. })), "hasil: {result:?}");
+    assert!(harness.server.rejected() > 0);
+    assert!(started.elapsed() >= Duration::from_millis(950), "menunggu sesuai Retry-After: {:?}", started.elapsed());
+}

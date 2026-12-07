@@ -11,6 +11,7 @@ pub mod ffi;
 pub mod hls;
 pub mod http;
 pub mod ipc_server;
+mod limiter;
 pub mod manager;
 pub mod plan;
 pub mod preallocate;

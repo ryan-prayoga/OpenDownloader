@@ -63,6 +63,10 @@ pub struct ServerConfig {
     pub route_delay: Duration,
     /// Rute statis ini hanya berlaku mulai request ke-(N+1): meniru tautan sekali pakai.
     pub routes_after: usize,
+    /// Lebih dari ini koneksi aktif sekaligus dibalas 429, seperti host yang membatasi koneksi.
+    pub concurrency_limit: Option<usize>,
+    /// Detik pada header `Retry-After` di balasan 429 itu.
+    pub retry_after: Option<u64>,
 }
 
 impl ServerConfig {
@@ -83,6 +87,8 @@ impl ServerConfig {
             partial: std::collections::HashMap::new(),
             route_delay: Duration::ZERO,
             routes_after: 0,
+            concurrency_limit: None,
+            retry_after: None,
         }
     }
 
@@ -115,6 +121,7 @@ struct Shared {
     log: Mutex<Vec<Logged>>,
     active: AtomicUsize,
     max_active: AtomicUsize,
+    rejected: AtomicUsize,
     body_bytes_sent: AtomicU64,
     cuts_left: AtomicUsize,
     flaky_left: Mutex<std::collections::HashMap<String, usize>>,
@@ -143,6 +150,7 @@ impl TestServer {
             log: Mutex::new(Vec::new()),
             active: AtomicUsize::new(0),
             max_active: AtomicUsize::new(0),
+            rejected: AtomicUsize::new(0),
             body_bytes_sent: AtomicU64::new(0),
         });
         let accept_shared = Arc::clone(&shared);
@@ -172,6 +180,11 @@ impl TestServer {
     /// Jumlah koneksi bersamaan tertinggi sejak start / `clear_requests`.
     pub fn max_concurrent(&self) -> usize {
         self.shared.max_active.load(Ordering::SeqCst)
+    }
+
+    /// Berapa request yang ditolak 429 karena melewati `concurrency_limit`.
+    pub fn rejected(&self) -> usize {
+        self.shared.rejected.load(Ordering::SeqCst)
     }
 
     pub fn body_bytes_sent(&self) -> u64 {
@@ -257,6 +270,13 @@ async fn handle(mut stream: TcpStream, shared: Arc<Shared>) {
     };
 
     let mut cfg = shared.cfg.lock().unwrap().clone();
+    if cfg.concurrency_limit.is_some_and(|limit| shared.active.load(Ordering::SeqCst) > limit) {
+        shared.rejected.fetch_add(1, Ordering::SeqCst);
+        let retry_after = cfg.retry_after.map(|s| format!("Retry-After: {s}\r\n")).unwrap_or_default();
+        let resp = format!("HTTP/1.1 429 Too Many Requests\r\n{retry_after}Content-Length: 0\r\nConnection: close\r\n\r\n");
+        let _ = stream.write_all(resp.as_bytes()).await;
+        return;
+    }
     if cfg.break_ranges_after.is_some_and(|n| seen > n) {
         cfg.support_ranges = false;
     }
@@ -377,12 +397,15 @@ async fn handle(mut stream: TcpStream, shared: Arc<Shared>) {
         }
     }
 
-    for chunk in body[..limit].chunks(cfg.chunk_size.max(1)) {
+    let chunks: Vec<&[u8]> = body[..limit].chunks(cfg.chunk_size.max(1)).collect();
+    for (index, chunk) in chunks.iter().enumerate() {
         if stream.write_all(chunk).await.is_err() {
             return;
         }
         shared.body_bytes_sent.fetch_add(chunk.len() as u64, Ordering::SeqCst);
-        if !cfg.chunk_delay.is_zero() {
+        // Tidak tidur setelah chunk terakhir: klien sudah menerima semuanya, dan koneksi yang
+        // masih terhitung aktif akan menipu tes batas koneksi.
+        if !cfg.chunk_delay.is_zero() && index + 1 < chunks.len() {
             tokio::time::sleep(cfg.chunk_delay).await;
         }
     }

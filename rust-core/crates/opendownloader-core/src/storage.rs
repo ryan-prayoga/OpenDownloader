@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::plan::SegmentRange;
 
 /// Versi skema yang dikenal. Database dengan versi lebih tinggi ditolak.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegmentState {
@@ -55,6 +55,16 @@ CREATE TABLE segments (
 );
 ";
 
+/// v1 -> v2: batas koneksi bersamaan yang dipelajari per host (`host:port`).
+const HOST_LIMITS: &str = "
+CREATE TABLE host_limits (
+    host       TEXT    PRIMARY KEY,
+    max_conns  INTEGER NOT NULL,
+    ceiling    INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
 fn to_sql_int(value: u64, what: &str) -> Result<i64> {
     i64::try_from(value)
         .map_err(|_| Error::InvalidRequest(format!("{what} {value} tidak muat di integer SQLite")))
@@ -86,9 +96,12 @@ impl Store {
                 "skema database v{version} lebih baru dari yang dikenal (v{SCHEMA_VERSION})"
             )));
         }
-        if version == 0 {
+        if version < SCHEMA_VERSION {
             let tx = conn.transaction()?;
-            tx.execute_batch(SCHEMA)?;
+            if version == 0 {
+                tx.execute_batch(SCHEMA)?;
+            }
+            tx.execute_batch(HOST_LIMITS)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -99,6 +112,40 @@ impl Store {
         // Mutex teracuni berarti ada panic di tengah transaksi; transaksi itu sudah
         // di-rollback saat di-drop, jadi koneksinya tetap konsisten.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Batas koneksi yang pernah dipelajari untuk `host` (`host:port`): (batas, tingkat yang ditolak).
+    /// Catatan yang lebih tua dari `max_age_secs` diabaikan karena kondisi server bisa berubah.
+    pub fn host_limit(&self, host: &str, now: i64, max_age_secs: i64) -> Result<Option<(usize, usize)>> {
+        let conn = self.lock();
+        let row: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT max_conns, ceiling FROM host_limits WHERE host = ?1 AND updated_at >= ?2",
+                rusqlite::params![host, now.saturating_sub(max_age_secs)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            })?;
+        row.map(|(limit, ceiling)| {
+            Ok((from_sql_int(limit, "batas koneksi")? as usize, from_sql_int(ceiling, "tingkat koneksi")? as usize))
+        })
+        .transpose()
+    }
+
+    /// Simpan batas koneksi `host`, sekaligus membuang catatan yang lebih tua dari `max_age_secs`.
+    pub fn save_host_limit(&self, host: &str, limit: usize, ceiling: usize, now: i64, max_age_secs: i64) -> Result<()> {
+        let (limit, ceiling) = (to_sql_int(limit as u64, "batas koneksi")?, to_sql_int(ceiling as u64, "tingkat koneksi")?);
+        let conn = self.lock();
+        conn.execute("DELETE FROM host_limits WHERE updated_at < ?1", [now.saturating_sub(max_age_secs)])?;
+        conn.execute(
+            "INSERT INTO host_limits (host, max_conns, ceiling, updated_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(host) DO UPDATE SET max_conns = ?2, ceiling = ?3, updated_at = ?4",
+            rusqlite::params![host, limit, ceiling, now],
+        )?;
+        Ok(())
     }
 
     /// Buat catatan baru untuk `dest`. Catatan lama untuk `dest` yang sama (beserta
@@ -375,6 +422,45 @@ mod tests {
         let found = s.find_resumable(URL, DEST).unwrap().unwrap();
         assert_eq!(found.segments[1].done, 250);
         assert_eq!(found.validator.as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn host_limits_roundtrip_expire_and_update() {
+        let s = store();
+        assert_eq!(s.host_limit("a:443", 1000, 100).unwrap(), None);
+        s.save_host_limit("a:443", 4, 8, 1000, 100).unwrap();
+        assert_eq!(s.host_limit("a:443", 1050, 100).unwrap(), Some((4, 8)));
+        assert_eq!(s.host_limit("b:443", 1050, 100).unwrap(), None, "host lain tidak ikut");
+        assert_eq!(s.host_limit("a:443", 1101, 100).unwrap(), None, "catatan basi diabaikan");
+        s.save_host_limit("a:443", 5, 6, 1200, 100).unwrap();
+        assert_eq!(s.host_limit("a:443", 1200, 100).unwrap(), Some((5, 6)), "disimpan ulang menimpa");
+    }
+
+    #[test]
+    fn saving_drops_expired_host_limits() {
+        let s = store();
+        s.save_host_limit("old:80", 2, 4, 100, 50).unwrap();
+        s.save_host_limit("new:80", 3, 5, 1000, 50).unwrap();
+        assert_eq!(s.host_limit("old:80", 100, 1_000_000).unwrap(), None, "dibuang saat menyimpan yang baru");
+    }
+
+    #[test]
+    fn a_v1_database_is_migrated_and_keeps_its_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(SCHEMA).unwrap();
+            c.execute("INSERT INTO downloads (url, dest, total) VALUES ('u', 'd', 10)", []).unwrap();
+            c.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        s.save_host_limit("h:1", 2, 3, 10, 100).unwrap();
+        assert_eq!(s.host_limit("h:1", 10, 100).unwrap(), Some((2, 3)));
+        let version: i64 = s.lock().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let kept: i64 = s.lock().query_row("SELECT COUNT(*) FROM downloads", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, 1, "unduhan lama tidak hilang");
     }
 
     #[test]

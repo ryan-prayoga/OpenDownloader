@@ -16,14 +16,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT_ENCODING, IF_RANGE, RANGE};
-use tokio::sync::Semaphore;
+use reqwest::header::{ACCEPT_ENCODING, IF_RANGE, RANGE, RETRY_AFTER};
 use tokio::task::{spawn_blocking, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use crate::checksum::{normalize_sha256, sha256_file};
 use crate::error::{Error, Result};
 use crate::http::RequestHeaders;
+use crate::limiter::{parse_retry_after, ConnectionGate};
 use crate::plan::{plan_segments, SegmentRange};
 use crate::preallocate::preallocate;
 use crate::probe::{parse_content_range, probe, ProbeInfo};
@@ -387,11 +387,12 @@ impl Engine {
         progress.set_segments(record.segments.iter().map(|s| s.range).collect(), Arc::clone(&seg_received));
 
         let stop = cancel.child_token();
-        // Segmen tetap dipecah sebanyak rencana (juga pada resume), tapi host yang membatasi
-        // koneksi bersamaan hanya dilayani sebanyak batasnya.
-        let gate_size = crate::plan::host_connection_cap(&job.info.final_url).unwrap_or(Semaphore::MAX_PERMITS);
+        // Segmen tetap dipecah sebanyak rencana (juga pada resume); berapa yang boleh mengunduh
+        // bersamaan dipelajari dari balasan 429 host-nya.
         let ctx = Arc::new(SegmentContext {
-            gate: Semaphore::new(gate_size),
+            gate: ConnectionGate::open(&job.info.final_url, record.segments.len(), Arc::clone(&self.store)).await,
+            retry_after_ms: AtomicU64::new(0),
+            throttle_pause: self.cfg.retry_base_delay.saturating_mul(4),
             client: self.client.clone(),
             url: job.info.final_url.clone(),
             headers: job.headers.clone(),
@@ -677,8 +678,12 @@ fn prepare_segments(
 
 /// Keadaan bersama semua tugas segmen satu unduhan.
 struct SegmentContext {
-    /// Membatasi segmen yang mengunduh bersamaan.
-    gate: Semaphore,
+    /// Membatasi segmen yang mengunduh bersamaan; batasnya dipelajari dari balasan 429.
+    gate: Arc<ConnectionGate>,
+    /// Jeda sebelum segmen yang ditolak 429 antre lagi.
+    throttle_pause: Duration,
+    /// `Retry-After` terakhir dari balasan 429 (milidetik), 0 = tidak ada.
+    retry_after_ms: AtomicU64,
     client: reqwest::Client,
     url: String,
     headers: RequestHeaders,
@@ -699,10 +704,6 @@ impl SegmentContext {
     /// Unduh satu segmen sampai lengkap, mencoba ulang dari byte terakhir yang tertulis.
     /// Kembali `Ok(())` juga saat dihentikan; kelengkapan dinilai dari `seg_done`.
     async fn fetch_segment(&self, seg: SegmentRange) -> Result<()> {
-        let _permit = tokio::select! {
-            permit = self.gate.acquire() => permit.map_err(|_| Error::Network("antrean segmen ditutup".to_owned()))?,
-            _ = self.stop.cancelled() => return Ok(()),
-        };
         let slot = &self.seg_done[seg.index as usize];
         let mut failures = 0u32;
         loop {
@@ -710,8 +711,23 @@ impl SegmentContext {
             if self.stop.is_cancelled() || done_before >= seg.len() {
                 return Ok(());
             }
-            match self.attempt(seg, done_before).await {
+            let slot_held = tokio::select! {
+                held = self.gate.acquire() => held,
+                _ = self.stop.cancelled() => return Ok(()),
+            };
+            let outcome = self.attempt(seg, done_before).await;
+            drop(slot_held);
+            // Server yang menyebut kapan boleh datang lagi didahulukan atas jeda bawaan.
+            let server_wait = Duration::from_millis(self.retry_after_ms.swap(0, Ordering::Relaxed));
+            match outcome {
                 Ok(()) => {}
+                // Batas koneksi host: bukan kegagalan segmen, jadi tidak dihitung ke `max_retries`.
+                Err(Error::HttpStatus(429)) if self.gate.throttled() => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(self.throttle_pause.max(server_wait)) => {}
+                        _ = self.stop.cancelled() => return Ok(()),
+                    }
+                }
                 Err(e) if e.is_retryable() => {
                     if slot.load(Ordering::Acquire) > done_before {
                         failures = 0; // ada kemajuan: hitung ulang dari awal
@@ -721,7 +737,7 @@ impl SegmentContext {
                         return Err(e);
                     }
                     tokio::select! {
-                        _ = tokio::time::sleep(backoff(self.retry_base_delay, failures)) => {}
+                        _ = tokio::time::sleep(backoff(self.retry_base_delay, failures).max(server_wait)) => {}
                         _ = self.stop.cancelled() => return Ok(()),
                     }
                 }
@@ -751,6 +767,17 @@ impl SegmentContext {
             // If-Range tidak cocok (isi berubah) atau server mengabaikan Range.
             200 if self.validator.is_some() => return Err(Error::RemoteChanged),
             200 => return Err(Error::InvalidResponse("server mengabaikan header Range".to_owned())),
+            429 => {
+                let wait = response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(parse_retry_after);
+                if let Some(wait) = wait {
+                    self.retry_after_ms.fetch_max(wait.as_millis() as u64, Ordering::Relaxed);
+                }
+                return Err(Error::HttpStatus(429));
+            }
             code => return Err(Error::HttpStatus(code)),
         }
 
