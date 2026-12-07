@@ -21,7 +21,6 @@ public struct GlassToolbar<Content: View>: View {
 
     private var bar: some View {
         HStack(spacing: GlassMetrics.subGrid) { content }
-            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, GlassMetrics.grid)
             .padding(.vertical, 6)
             .glassSurface(in: Capsule())

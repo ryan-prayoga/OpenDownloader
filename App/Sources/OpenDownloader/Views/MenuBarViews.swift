@@ -196,19 +196,18 @@ struct MenuBarPopoverView: View {
     }
 
     private var footer: some View {
-        // Spacer membuat kapsul selebar konten, sejajar dengan judul dan ikon di atasnya.
+        // Dua tombol berbagi lebar sama dan pembatas jatuh di tengah. Kapsulnya selebar konten,
+        // sejajar dengan judul dan ikon di atasnya.
         GlassToolbar {
-            Spacer(minLength: 0)
             GlassToolbarButton("Add URL", systemImage: "plus") {
                 model.ui.showAddSheet = true
                 openMainWindow()
             }
             .disabled(model.store == nil)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity)
             GlassToolbarDivider()
-            Spacer(minLength: 0)
             GlassToolbarButton("Open Window", systemImage: "macwindow") { openMainWindow() }
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity)
         }
     }
 
