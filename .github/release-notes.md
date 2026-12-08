@@ -1,10 +1,9 @@
 ## Highlights
 
-- **Connection limits are learned per host.** Some hosts refuse too many simultaneous connections with HTTP 429. OpenDownloader now starts with 4 connections and adds one every few seconds until the host pushes back, then settles on the exact limit (gofile allows 5). Hosts without a limit still get the full number of connections.
-- Learned limits are remembered for 24 hours, including across app restarts, and a server's `Retry-After` is honoured. A 429 no longer uses up a segment's retries.
-- This replaces the fixed 4-connection cap for gofile from 0.1.7.
+- **Download button on videos opened in their own tab.** When a video file link (for example a `.mp4` link) is opened directly, the floating Download button now appears on the video. Before, the browser cancelled loading the button on these pages, so the video was only listed in the extension's popup.
+- Only the browser extension changed, to version 0.10.2. Update it to get the fix; the app has no other changes since 0.1.8.
 
-**Downgrading:** this version upgrades the download database. An older version of the app will refuse to open it.
+**Downgrading:** if you update from 0.1.7 or older, this version upgrades the download database (as 0.1.8 did). An older version of the app will refuse to open it.
 
 ## Install
 

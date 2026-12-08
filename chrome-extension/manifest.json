@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpenDownloader Integration",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "Tangkap unduhan dan video web langsung ke OpenDownloader macOS.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzFlnYgpl6RKcwuD4Em3Q/LtcLFmROtKUX9E3v5mzAx5t63HYJbyxrsRikBOLvHkx89+fjzYHTvx/KyQw0kFffOjcvlc5ebkWzAzcIBZvZgfA5MM3JhBBrMrVl6Fx4ILtn5udlkNYe0/vNJvQ9GbeR1ZA0cTNl+qiAc1EbhXJ6mozfQ6/Bsn8GhZU0yVLUdM22TBT4czyaUDbHAz+eSPpbbODMZ+/YeOvjjvHXBC0aBRkKXFbfJtJEsgQnkyqycoLsHfx0JhIPYStSUZTewwHDO+QbRRqswYN1LYcGaXHj/DYbnqSfeX6QjQVoEg2Iy5ATkm/Epk6RbIDjL7poEboswIDAQAB",
   "permissions": [
