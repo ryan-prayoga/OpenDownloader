@@ -25,7 +25,7 @@ function loadContentScript() {
     for (const l of listeners) if (l.type === type) l.fn(event);
     return calls;
   };
-  return { listeners, dispatch, shield: context.opendownloaderShield };
+  return { listeners, dispatch, shield: context.opendownloaderShield, loadOverlay: context.loadOverlay };
 }
 
 const CLICKS = ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "auxclick", "touchstart", "touchend"];
@@ -64,6 +64,40 @@ test("events elsewhere on the page are left alone", () => {
   assert.deepEqual(dispatch("click", ["video"]), { stopped: false, prevented: false }, "belum ada tombol");
   shield.host = {};
   assert.deepEqual(dispatch("click", ["video"]), { stopped: false, prevented: false });
+});
+
+// ---------------------------------------------------------------- memuat tombol melayang
+
+test("the overlay module is imported once, without waiting for the page, when the first import works", async () => {
+  const { loadOverlay } = loadContentScript();
+  const urls = [];
+  let waited = false;
+  const module = await loadOverlay(async (url) => (urls.push(url), "overlay"), async () => { waited = true; });
+  assert.equal(module, "overlay");
+  assert.deepEqual(urls, ["lib/overlay.js"]);
+  assert.equal(waited, false);
+});
+
+test("a cancelled import (media file opened in a tab) is retried after the page loads, at another URL", async () => {
+  const { loadOverlay } = loadContentScript();
+  const steps = [];
+  const module = await loadOverlay(
+    async (url) => {
+      steps.push(url);
+      if (steps.length === 1) throw new TypeError("Failed to fetch dynamically imported module");
+      return "overlay";
+    },
+    async () => { steps.push("load"); },
+  );
+  assert.equal(module, "overlay");
+  assert.deepEqual(steps, ["lib/overlay.js", "load", "lib/overlay.js?retry"]);
+});
+
+test("the overlay is retried only once", async () => {
+  const { loadOverlay } = loadContentScript();
+  let imports = 0;
+  await assert.rejects(loadOverlay(async () => { imports += 1; throw new TypeError("fail"); }, async () => {}), TypeError);
+  assert.equal(imports, 2);
 });
 
 test("the content script runs before any page script", () => {

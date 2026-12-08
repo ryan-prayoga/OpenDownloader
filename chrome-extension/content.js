@@ -20,9 +20,28 @@
   for (const type of types) window.addEventListener(type, guard, { capture: true, passive: type.startsWith("touch") });
 })();
 
+// Di tab berkas media yang dibuka langsung (mis. URL `.mp4`), Chrome membangun halaman pemutarnya
+// sendiri dan membatalkan muatan yang dimulai saat `document_start`, termasuk import ini. Kalau gagal,
+// tunggu halaman selesai dimuat lalu coba sekali lagi lewat URL lain: browser boleh menyimpan impor
+// yang gagal untuk URL yang sama.
+async function loadOverlay(importModule, pageLoaded) {
+  const url = chrome.runtime.getURL("lib/overlay.js");
+  try {
+    return await importModule(url);
+  } catch {
+    await pageLoaded();
+    return importModule(`${url}?retry`);
+  }
+}
+
+function pageLoaded() {
+  if (document.readyState === "complete") return Promise.resolve();
+  return new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
+}
+
 (async () => {
   try {
-    const { startOverlay } = await import(chrome.runtime.getURL("lib/overlay.js"));
+    const { startOverlay } = await loadOverlay((url) => import(url), pageLoaded);
     startOverlay();
   } catch (error) {
     console.debug("[OpenDownloader] tombol melayang tidak aktif:", error);
