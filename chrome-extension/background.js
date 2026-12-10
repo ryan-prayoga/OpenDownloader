@@ -146,9 +146,28 @@ function withMedia(tabId, update) {
   return next;
 }
 
+const mediaRequests = { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "other"] };
+const requestReferrers = new Map();
+
+chrome.webRequest.onSendHeaders.addListener((details) => {
+  if (details.tabId < 0) return;
+  // null berarti Chrome memang tidak mengirim Referer, misalnya karena Referrer-Policy.
+  requestReferrers.set(details.requestId, headerValue(details.requestHeaders, "referer") ?? null);
+}, mediaRequests, ["requestHeaders", "extraHeaders"]);
+
+function forgetReferrer({ requestId }) {
+  requestReferrers.delete(requestId);
+}
+chrome.webRequest.onBeforeRedirect.addListener(forgetReferrer, mediaRequests);
+chrome.webRequest.onCompleted.addListener(forgetReferrer, mediaRequests);
+chrome.webRequest.onErrorOccurred.addListener(forgetReferrer, mediaRequests);
+
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     if (details.tabId < 0) return;
+    const referrer = requestReferrers.get(details.requestId);
+    forgetReferrer(details);
+    if (details.statusCode < 200 || details.statusCode >= 300) return;
     const contentType = mediaContentType({
       url: details.url,
       contentType: headerValue(details.responseHeaders, "content-type"),
@@ -156,9 +175,16 @@ chrome.webRequest.onHeadersReceived.addListener(
     });
     const size = responseSize(details.responseHeaders);
     const kind = classifyMedia({ url: details.url, contentType, size });
-    if (kind) withMedia(details.tabId, (list) => addMedia(list, { url: details.url, kind, time: Date.now(), size, type: contentType }));
+    if (kind) withMedia(details.tabId, (list) => {
+      const previous = list.find((entry) => entry.url === details.url);
+      const entry = { url: details.url, kind, time: Date.now(), size, type: contentType };
+      // Respons dari cache bisa terlihat tanpa event request yang bersesuaian.
+      const observed = referrer === undefined ? previous?.referrer : referrer;
+      if (observed !== undefined) entry.referrer = observed;
+      return addMedia(list, entry);
+    });
   },
-  { urls: ["<all_urls>"], types: ["xmlhttprequest", "media", "other"] },
+  mediaRequests,
   ["responseHeaders"],
 );
 
@@ -195,12 +221,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "download-media" && tabId !== undefined) {
     (async () => {
       const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+      const media = await withMedia(tabId, () => undefined);
+      const observed = media.find((entry) => entry.url === message.url && entry.kind !== "page")?.referrer;
       const result = await handOff({
         url: message.url,
         filename: mediaFileName(message.title ?? tab?.title, message.kind, {
           contentType: message.contentType, url: message.url, audioFormat: message.audioFormat,
         }),
-        referrer: tab?.url,
+        referrer: observed === undefined ? (sender.tab ? sender.url ?? tab?.url : tab?.url) : observed,
         incognito: tab?.incognito,
         audioFormat: message.kind === "page" ? message.audioFormat : undefined,
         maxHeight: message.kind === "page" ? message.maxHeight : undefined,

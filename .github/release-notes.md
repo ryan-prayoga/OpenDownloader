@@ -1,7 +1,9 @@
 ## Highlights
 
-- **Download button on videos opened in their own tab.** When a video file link (for example a `.mp4` link) is opened directly, the floating Download button now appears on the video. Before, the browser cancelled loading the button on these pages, so the video was only listed in the extension's popup.
-- Only the browser extension changed, to version 0.10.2. Update it to get the fix; the app has no other changes since 0.1.8.
+- **Choose videos before downloading.** Paste a page URL into Add Download to see the videos OpenDownloader finds. Select one or more, use Select All or Clear Selection, and see the selection count on the Download button.
+- **Find embedded videos without the browser extension.** OpenDownloader can fall back to yt-dlp and WebKit for JavaScript-rendered video, cross-site embeds, and AMP players. When a URL fragment points to a section, OpenDownloader can look for the video in that section.
+- **Preview duration and size.** The video list shows available metadata before you select anything. The ≈ symbol marks an estimate. When Dailymotion's manifest is unavailable, the app can estimate size using the video's duration and an advertised quality profile.
+- **Chrome extension 0.10.3** preserves the Referer Chrome sent for a media request, including requests made from an embedded player.
 
 **Downgrading:** if you update from 0.1.7 or older, this version upgrades the download database (as 0.1.8 did). An older version of the app will refuse to open it.
 

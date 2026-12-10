@@ -16,6 +16,10 @@ final class UIState {
     var isDropTargeted = false
     var isMenuDropTargeted = false
     var addText = ""
+    var videoInspection: Task<Void, Never>?
+    var videoPages: [VideoPageChoices] = []
+    var videoSelections: [URL: Set<URL>] = [:]
+    var videoMetadata: [URL: WebVideoMetadata] = [:]
     var scheduleEnabled = false
     /// Format audio untuk halaman video di sheet Add Download; `nil` = video.
     var addAudio: AudioFormat?
@@ -52,10 +56,12 @@ final class AppModel {
         }
         do {
             let database = try Self.databaseURL()
-            let engine = try DownloadEngine(
+            let videoResolver = WebVideoResolver()
+            let engine = try DownloadEngine.withBrowser(
                 dbPath: database.path,
                 settings: EngineSettings(
-                    maxSegments: UInt32(settings.maxConnections), minSegmentSizeBytes: 1_048_576, maxRetries: 5))
+                    maxSegments: UInt32(settings.maxConnections), minSegmentSizeBytes: 1_048_576, maxRetries: 5),
+                browser: videoResolver)
             let store = DownloadStore(
                 engine: engine, downloadsFolder: settings.downloadsFolder, scheduleDefaults: .standard,
                 historyURL: database.deletingLastPathComponent().appendingPathComponent("completed-downloads.json"))
@@ -66,6 +72,7 @@ final class AppModel {
                 finish.tick()
             }
             store.sessionResolver = GofileSessionResolver()
+            store.webVideoResolver = videoResolver
             store.onStarted = { [downloadWindows] id in downloadWindows.present(id) }
             store.showCompletionWindowByDefault = settings.showCompletionWindow
             store.sortsIntoCategoryFolders = settings.sortIntoCategoryFolders

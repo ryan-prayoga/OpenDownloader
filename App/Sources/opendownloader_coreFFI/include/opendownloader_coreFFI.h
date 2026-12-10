@@ -243,11 +243,26 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureRes
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_BROWSER_MEDIA_RESOLVER_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_BROWSER_MEDIA_RESOLVER_METHOD0
+typedef void (*UniffiCallbackInterfaceBrowserMediaResolverMethod0)(uint64_t, RustBuffer, UniffiForeignFutureCompleteRustBuffer _Nonnull, uint64_t, UniffiForeignFutureDroppedCallbackStruct* _Nonnull
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_IPC_ADD_HANDLER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_IPC_ADD_HANDLER_METHOD0
 typedef void (*UniffiCallbackInterfaceIpcAddHandlerMethod0)(uint64_t, RustBuffer, uint64_t* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_BROWSER_MEDIA_RESOLVER
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_BROWSER_MEDIA_RESOLVER
+typedef struct UniffiVTableCallbackInterfaceBrowserMediaResolver {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceBrowserMediaResolverMethod0 _Nonnull resolve;
+} UniffiVTableCallbackInterfaceBrowserMediaResolver;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_IPC_ADD_HANDLER
@@ -258,6 +273,26 @@ typedef struct UniffiVTableCallbackInterfaceIpcAddHandler {
     UniffiCallbackInterfaceIpcAddHandlerMethod0 _Nonnull addDownload;
 } UniffiVTableCallbackInterfaceIpcAddHandler;
 
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CLONE_BROWSERMEDIARESOLVER
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CLONE_BROWSERMEDIARESOLVER
+uint64_t uniffi_opendownloader_core_fn_clone_browsermediaresolver(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_FREE_BROWSERMEDIARESOLVER
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_FREE_BROWSERMEDIARESOLVER
+void uniffi_opendownloader_core_fn_free_browsermediaresolver(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_INIT_CALLBACK_VTABLE_BROWSERMEDIARESOLVER
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_INIT_CALLBACK_VTABLE_BROWSERMEDIARESOLVER
+void uniffi_opendownloader_core_fn_init_callback_vtable_browsermediaresolver(const UniffiVTableCallbackInterfaceBrowserMediaResolver* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_BROWSERMEDIARESOLVER_RESOLVE
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_BROWSERMEDIARESOLVER_RESOLVE
+uint64_t uniffi_opendownloader_core_fn_method_browsermediaresolver_resolve(uint64_t ptr, RustBuffer page_url
+);
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CLONE_DOWNLOADENGINE
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CLONE_DOWNLOADENGINE
@@ -274,6 +309,11 @@ void uniffi_opendownloader_core_fn_free_downloadengine(uint64_t handle, RustCall
 uint64_t uniffi_opendownloader_core_fn_constructor_downloadengine_new(RustBuffer db_path, RustBuffer settings, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CONSTRUCTOR_DOWNLOADENGINE_WITH_BROWSER
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_CONSTRUCTOR_DOWNLOADENGINE_WITH_BROWSER
+uint64_t uniffi_opendownloader_core_fn_constructor_downloadengine_with_browser(RustBuffer db_path, RustBuffer settings, RustBuffer browser, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_ADD_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_ADD_DOWNLOAD
 uint64_t uniffi_opendownloader_core_fn_method_downloadengine_add_download(uint64_t ptr, RustBuffer spec, RustCallStatus *_Nonnull out_status
@@ -282,6 +322,11 @@ uint64_t uniffi_opendownloader_core_fn_method_downloadengine_add_download(uint64
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_CANCEL
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_CANCEL
 void uniffi_opendownloader_core_fn_method_downloadengine_cancel(uint64_t ptr, uint64_t id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_INSPECT_VIDEO
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_INSPECT_VIDEO
+uint64_t uniffi_opendownloader_core_fn_method_downloadengine_inspect_video(uint64_t ptr, RustBuffer url, RustBuffer page, RustBuffer max_height, RustBuffer audio
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_FN_METHOD_DOWNLOADENGINE_PAUSE
@@ -617,6 +662,12 @@ uint16_t uniffi_opendownloader_core_checksum_func_is_page_url(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_BROWSERMEDIARESOLVER_RESOLVE
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_BROWSERMEDIARESOLVER_RESOLVE
+uint16_t uniffi_opendownloader_core_checksum_method_browsermediaresolver_resolve(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_ADD_DOWNLOAD
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_ADD_DOWNLOAD
 uint16_t uniffi_opendownloader_core_checksum_method_downloadengine_add_download(void
@@ -627,6 +678,12 @@ uint16_t uniffi_opendownloader_core_checksum_method_downloadengine_add_download(
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_CANCEL
 uint16_t uniffi_opendownloader_core_checksum_method_downloadengine_cancel(void
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_INSPECT_VIDEO
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_INSPECT_VIDEO
+uint16_t uniffi_opendownloader_core_checksum_method_downloadengine_inspect_video(void
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_METHOD_DOWNLOADENGINE_PAUSE
@@ -675,6 +732,12 @@ uint16_t uniffi_opendownloader_core_checksum_method_ipcaddhandler_add_download(v
 #define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_CONSTRUCTOR_DOWNLOADENGINE_NEW
 uint16_t uniffi_opendownloader_core_checksum_constructor_downloadengine_new(void
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_CONSTRUCTOR_DOWNLOADENGINE_WITH_BROWSER
+#define UNIFFI_FFIDEF_UNIFFI_OPENDOWNLOADER_CORE_CHECKSUM_CONSTRUCTOR_DOWNLOADENGINE_WITH_BROWSER
+uint16_t uniffi_opendownloader_core_checksum_constructor_downloadengine_with_browser(void
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_OPENDOWNLOADER_CORE_UNIFFI_CONTRACT_VERSION

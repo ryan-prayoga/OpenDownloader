@@ -42,6 +42,9 @@ pub enum Error {
     #[error("server mengirim halaman web, bukan berkasnya. Tautannya mungkin sekali pakai, kedaluwarsa, atau butuh login; unduh lewat browser")]
     WebPage,
 
+    #[error("yt-dlp gagal: {0}")]
+    Extractor(String),
+
     #[error("isi berkas di server berubah selama unduhan")]
     RemoteChanged,
 

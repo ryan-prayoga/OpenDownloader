@@ -46,7 +46,7 @@ fn init_path(dir: &Path, track: usize) -> PathBuf {
 
 impl Engine {
     /// ffmpeg yang benar-benar ada (dari konfigurasi atau pencarian otomatis).
-    fn usable_ffmpeg(&self) -> Option<PathBuf> {
+    pub(super) fn usable_ffmpeg(&self) -> Option<PathBuf> {
         self.cfg.ffmpeg.clone().or_else(find_ffmpeg).filter(|p| p.is_file())
     }
 

@@ -30,6 +30,7 @@ use crate::probe::{parse_content_range, probe, ProbeInfo};
 use crate::storage::{DownloadRecord, Store};
 
 mod dash_download;
+mod browser_download;
 mod hls_download;
 mod ytdlp_download;
 
@@ -186,6 +187,10 @@ impl Progress {
         *self.final_path.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
     }
 
+    fn take_final_path(&self) -> Option<PathBuf> {
+        self.final_path.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
     fn clear_segments(&self) {
         *self.segments.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
@@ -211,7 +216,7 @@ impl Progress {
 
 /// Lokasi berkas parsial untuk `dest`.
 pub use hls_download::{find_executable, find_ffmpeg, parts_dir};
-pub use ytdlp_download::{find_ytdlp, list_video_qualities};
+pub use ytdlp_download::{VideoPreview, find_ytdlp, list_video_qualities, video_preview};
 
 pub fn part_path(dest: &Path) -> PathBuf {
     let mut name = dest.file_name().map(|n| n.to_os_string()).unwrap_or_default();
@@ -252,7 +257,10 @@ pub struct Engine {
     cfg: EngineConfig,
     store: Arc<Store>,
     client: reqwest::Client,
+    browser: Option<Arc<dyn browser_download::BrowserMediaResolver>>,
 }
+
+pub use browser_download::{BrowserMedia, BrowserMediaResolver};
 
 /// `true` kalau nama tujuan memang untuk sebuah halaman: berekstensi halaman web, atau tanpa
 /// ekstensi (tidak ada jenis berkas yang dijanjikan).
@@ -270,7 +278,12 @@ impl Engine {
     }
 
     pub fn new(cfg: EngineConfig, store: Arc<Store>) -> Result<Engine> {
-        Ok(Engine { cfg, store, client: crate::http::build_client()? })
+        Ok(Engine { cfg, store, client: crate::http::build_client()?, browser: None })
+    }
+
+    pub fn with_browser_resolver(mut self, resolver: Option<Arc<dyn BrowserMediaResolver>>) -> Self {
+        self.browser = resolver;
+        self
     }
 
     /// Jalankan satu unduhan sampai selesai, gagal, atau `cancel` dipicu.
@@ -292,7 +305,8 @@ impl Engine {
         }
 
         if crate::ytdlp::is_extractor_url(&request.url) {
-            return self.download_ytdlp(hls_download::HlsJob::new(request, dest_key, headers, expected_sha256), progress, cancel).await;
+            let job = hls_download::HlsJob::new(request, dest_key, headers, expected_sha256);
+            return self.download_page(job, progress, cancel, true).await?.ok_or(Error::WebPage);
         }
         if crate::hls::is_hls_url(&request.url) {
             return self.download_hls(hls_download::HlsJob::new(request, dest_key, headers, expected_sha256), progress, cancel).await;
@@ -311,9 +325,18 @@ impl Engine {
         if info.content_type.as_deref().is_some_and(crate::dash::is_dash_content_type) {
             return self.download_dash(hls_download::HlsJob::new(request, dest_key, headers, expected_sha256), progress, cancel).await;
         }
-        // Tanpa ini halaman galat berstatus 200 tersimpan sebagai `.ipa`/`.zip` dan dianggap selesai.
-        if info.is_web_page && !expects_web_page(&request.dest) {
-            return Err(Error::WebPage);
+        if info.is_web_page {
+            // Tujuan berkas eksplisit seperti .ipa/.zip tetap mendapat galat saat server
+            // mengirim halaman login. Tautan halaman biasa boleh dicoba lewat yt-dlp.
+            if !expects_web_page(&request.dest) {
+                return Err(Error::WebPage);
+            }
+            if crate::ytdlp::is_generic_page_candidate(&request.url) {
+                let job = hls_download::HlsJob::new(request.clone(), dest_key.clone(), headers.clone(), expected_sha256.clone());
+                if let Some(outcome) = self.download_page(job, Arc::clone(&progress), cancel.clone(), false).await? {
+                    return Ok(outcome);
+                }
+            }
         }
         let job = Job {
             url: request.url,
@@ -323,11 +346,14 @@ impl Engine {
             expected_sha256,
             info,
         };
+        self.download_file(&job, progress, cancel).await
+    }
 
+    async fn download_file(&self, job: &Job, progress: Arc<Progress>, cancel: CancellationToken) -> Result<Outcome> {
         match (job.info.accepts_ranges, job.info.total) {
-            (_, Some(0)) => self.download_empty(&job).await,
-            (true, Some(total)) => self.download_segmented(&job, total, progress, cancel).await,
-            _ => self.download_stream(&job, progress, cancel).await,
+            (_, Some(0)) => self.download_empty(job).await,
+            (true, Some(total)) => self.download_segmented(job, total, progress, cancel).await,
+            _ => self.download_stream(job, progress, cancel).await,
         }
     }
 

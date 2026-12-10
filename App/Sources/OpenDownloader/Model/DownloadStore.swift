@@ -9,6 +9,13 @@ struct ScheduledDownload: Codable, Identifiable, Equatable {
     var startAt: Date
 }
 
+struct VideoPageChoices: Identifiable {
+    let page: URL
+    let videos: [WebVideoChoice]
+
+    var id: URL { page }
+}
+
 /// Sumber kebenaran UI: membungkus engine Rust, memetakan snapshot ke item, dan menyimpan
 /// pilihan sidebar. Engine dibaca dengan polling (`refresh()`), bukan callback.
 @Observable
@@ -62,6 +69,7 @@ final class DownloadStore {
 
     /// Mengambil sesi browser untuk situs yang menolak permintaan tanpa itu (gofile). `nil` = tidak ada.
     @ObservationIgnored var sessionResolver: (any DownloadSessionResolving)?
+    @ObservationIgnored var webVideoResolver: WebVideoResolver?
 
     @ObservationIgnored private let engine: any DownloadEngineProtocol
     @ObservationIgnored private let fileExists: (URL) -> Bool
@@ -219,13 +227,56 @@ final class DownloadStore {
 
     /// Menambah semua tautan di `text`. Mengembalikan jumlah yang berhasil ditambahkan.
     @discardableResult
-    func addLinks(from text: String, audio: AudioFormat? = nil) -> Int {
+    func addLinks(from text: String, audio: AudioFormat? = nil, selectedVideos: [URL: [WebVideoChoice]] = [:]) -> Int {
         let urls = URLInput.parse(text)
         guard !urls.isEmpty else {
             lastError = "No http or https links were found."
             return 0
         }
-        return urls.filter { add(url: $0, audio: audio) }.count
+        var accepted = 0
+        for page in urls {
+            guard let videos = selectedVideos[page] else {
+                if add(url: page, audio: audio) { accepted += 1 }
+                continue
+            }
+            for video in videos {
+                do {
+                    let headers = Self.headerFields(cookies: nil, referrer: nil, userAgent: video.userAgent)
+                    _ = try performAdd(url: video.url, suggestedName: nil, headers: headers, audio: audio)
+                    lastError = nil
+                    accepted += 1
+                } catch {
+                    lastError = Self.message(for: error)
+                }
+            }
+        }
+        return accepted
+    }
+
+    func videoMetadata(for video: WebVideoChoice, on page: URL, audio: AudioFormat?) async -> WebVideoMetadata {
+        if isPageUrl(url: video.url.absoluteString),
+           let preview = await engine.inspectVideo(
+               url: video.url.absoluteString, page: page.absoluteString, maxHeight: maxVideoHeight, audio: audio) {
+            return WebVideoMetadata(
+                duration: preview.duration, bytes: preview.bytes, estimatedSize: preview.estimatedSize,
+                sizeProfileHeight: preview.sizeProfileHeight)
+        }
+        return await WebVideoMetadata.load(for: video)
+    }
+
+    func videoPages(in text: String) async -> [VideoPageChoices] {
+        guard let webVideoResolver else { return [] }
+        var pages: [VideoPageChoices] = []
+        let pageExtensions: Set<String> = ["", "html", "htm", "xhtml", "shtml", "asp", "aspx", "php", "jsp"]
+        for page in URLInput.parse(text) {
+            guard !Task.isCancelled else { return [] }
+            guard (page.fragment ?? "").isEmpty, pageExtensions.contains(page.pathExtension.lowercased()),
+                  !isPageUrl(url: page.absoluteString), GofileLink(url: page) == nil
+            else { continue }
+            let videos = await webVideoResolver.choices(on: page)
+            if videos.count > 1 { pages.append(VideoPageChoices(page: page, videos: videos)) }
+        }
+        return pages
     }
 
     @discardableResult

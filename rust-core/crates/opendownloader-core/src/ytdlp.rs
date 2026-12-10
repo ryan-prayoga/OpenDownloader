@@ -91,6 +91,9 @@ pub fn is_extractor_url(url: &str) -> bool {
         return false;
     }
     let Some(host) = parsed.host_str() else { return false };
+    if host == "geo.dailymotion.com" {
+        return embed_player_id(&parsed).is_some();
+    }
     if !host_matches(host) {
         return false;
     }
@@ -99,6 +102,51 @@ pub fn is_extractor_url(url: &str) -> bool {
         return false;
     }
     !is_youtube_host(host) || is_youtube_video_path(&parsed)
+}
+
+/// Fallback hanya untuk host di luar jalur khusus, setelah probe memastikan responsnya HTML.
+/// Pembatasan halaman YouTube (misalnya kanal dan playlist) tetap berlaku.
+pub(crate) fn is_generic_page_candidate(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(|host| !host_matches(host)))
+        .unwrap_or(false)
+}
+
+pub(crate) fn embed_player_id(url: &Url) -> Option<(&'static str, String)> {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let path = url.path().trim_end_matches('/');
+    match url.host_str()? {
+        "player.vimeo.com" => {
+            let id = path.strip_prefix("/video/")?;
+            (!id.is_empty() && id.len() <= 20 && id.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| ("vimeo", id.to_owned()))
+        }
+        "youtube.com" | "www.youtube.com" | "youtube-nocookie.com" | "www.youtube-nocookie.com" => {
+            let id = path.strip_prefix("/embed/")?;
+            (id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+                .then(|| ("youtube", id.to_owned()))
+        }
+        "dailymotion.com" | "www.dailymotion.com" => {
+            let id = path.strip_prefix("/embed/video/")?;
+            dailymotion_id(id).then(|| ("dailymotion", id.to_owned()))
+        }
+        "geo.dailymotion.com" => {
+            let player = path.strip_suffix(".html")?;
+            if player != "/player" && !player.strip_prefix("/player/").is_some_and(dailymotion_id) {
+                return None;
+            }
+            let (_, id) = url.query_pairs().find(|(key, _)| key == "video")?;
+            dailymotion_id(&id).then(|| ("dailymotion", id.into_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn dailymotion_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 fn is_youtube_host(host: &str) -> bool {
@@ -424,6 +472,7 @@ mod tests {
             "https://www.instagram.com/reel/abc/",
             "HTTPS://WWW.TikTok.com/@u/video/1",
             "https://old.reddit.com/r/x/comments/1/",
+            "https://geo.dailymotion.com/player/x6k7z.html?video=x87q9wv",
         ] {
             assert!(is_extractor_url(url), "{url}");
         }
@@ -444,6 +493,7 @@ mod tests {
             "https://youtube.com.evil.example/watch?v=1",
             "https://example.com/video",
             "https://github.com/x/y",
+            "https://geo.dailymotion.com/player/x6k7z.html?playlist=x87q9wv",
             "ftp://youtube.com/watch",
             "bukan url",
         ] {

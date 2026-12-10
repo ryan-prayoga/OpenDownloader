@@ -503,6 +503,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterDouble: FfiConverterPrimitive {
+    typealias FfiType = Double
+    typealias SwiftType = Double
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Double {
+        return try lift(readDouble(&buf))
+    }
+
+    public static func write(_ value: Double, into buf: inout [UInt8]) {
+        writeDouble(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -573,12 +589,238 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 
+public protocol BrowserMediaResolver: AnyObject, Sendable {
+
+    func resolve(pageUrl: String) async  -> BrowserMedia?
+
+}
+open class BrowserMediaResolverImpl: BrowserMediaResolver, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_opendownloader_core_fn_clone_browsermediaresolver(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_opendownloader_core_fn_free_browsermediaresolver(handle, $0) }
+    }
+
+
+
+
+open func resolve(pageUrl: String)async  -> BrowserMedia?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_opendownloader_core_fn_method_browsermediaresolver_resolve(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(pageUrl)
+                )
+            },
+            pollFunc: ffi_opendownloader_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_opendownloader_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_opendownloader_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeBrowserMedia.lift,
+            errorHandler: nil
+
+        )
+}
+
+
+
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceBrowserMediaResolver {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceBrowserMediaResolver = UniffiVTableCallbackInterfaceBrowserMediaResolver(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeBrowserMediaResolver.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface BrowserMediaResolver: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeBrowserMediaResolver.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface BrowserMediaResolver: handle missing in uniffiClone")
+            }
+        },
+        resolve: { (
+            uniffiHandle: UInt64,
+            pageUrl: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> BrowserMedia? in
+                guard let uniffiObj = try? FfiConverterTypeBrowserMediaResolver.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.resolve(
+                     pageUrl: try FfiConverterString.lift(pageUrl)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: BrowserMedia?) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionTypeBrowserMedia.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceBrowserMediaResolver> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceBrowserMediaResolver>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitBrowserMediaResolver() {
+    uniffi_opendownloader_core_fn_init_callback_vtable_browsermediaresolver(UniffiCallbackInterfaceBrowserMediaResolver.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBrowserMediaResolver: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<BrowserMediaResolver>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = BrowserMediaResolver
+
+    public static func lift(_ handle: UInt64) throws -> BrowserMediaResolver {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return BrowserMediaResolverImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: BrowserMediaResolver) -> UInt64 {
+         if let rustImpl = value as? BrowserMediaResolverImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BrowserMediaResolver {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: BrowserMediaResolver, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrowserMediaResolver_lift(_ handle: UInt64) throws -> BrowserMediaResolver {
+    return try FfiConverterTypeBrowserMediaResolver.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrowserMediaResolver_lower(_ value: BrowserMediaResolver) -> UInt64 {
+    return FfiConverterTypeBrowserMediaResolver.lower(value)
+}
+
+
+
+
+
+
 public protocol DownloadEngineProtocol: AnyObject, Sendable {
     
     func addDownload(spec: DownloadSpec) throws  -> UInt64
     
     func cancel(id: UInt64) throws 
     
+    func inspectVideo(url: String, page: String, maxHeight: UInt32?, audio: AudioFormat?) async  -> VideoPreview?
+
     func pause(id: UInt64) throws 
     
     func resume(id: UInt64) throws 
@@ -664,6 +906,17 @@ public convenience init(dbPath: String, settings: EngineSettings)throws  {
     }
 
     
+public static func withBrowser(dbPath: String, settings: EngineSettings, browser: BrowserMediaResolver?)throws  -> DownloadEngine  {
+    return try  FfiConverterTypeDownloadEngine_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_opendownloader_core_fn_constructor_downloadengine_with_browser(
+        FfiConverterString.lower(dbPath),
+        FfiConverterTypeEngineSettings_lower(settings),
+        FfiConverterOptionTypeBrowserMediaResolver.lower(browser),uniffiCallStatus
+    )
+})
+}
+
 
     
 open func addDownload(spec: DownloadSpec)throws  -> UInt64  {
@@ -685,6 +938,23 @@ open func cancel(id: UInt64)throws   {try rustCallWithError(FfiConverterTypeEngi
 }
 }
     
+open func inspectVideo(url: String, page: String, maxHeight: UInt32?, audio: AudioFormat?)async  -> VideoPreview?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_opendownloader_core_fn_method_downloadengine_inspect_video(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(url),FfiConverterString.lower(page),FfiConverterOptionUInt32.lower(maxHeight),FfiConverterOptionTypeAudioFormat.lower(audio)
+                )
+            },
+            pollFunc: ffi_opendownloader_core_rust_future_poll_rust_buffer,
+            completeFunc: ffi_opendownloader_core_rust_future_complete_rust_buffer,
+            freeFunc: ffi_opendownloader_core_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeVideoPreview.lift,
+            errorHandler: nil
+
+        )
+}
+
 open func pause(id: UInt64)throws   {try rustCallWithError(FfiConverterTypeEngineError_lift) {
         uniffiCallStatus in
     uniffi_opendownloader_core_fn_method_downloadengine_pause(
@@ -1002,6 +1272,60 @@ public func FfiConverterTypeIpcAddHandler_lower(_ value: IpcAddHandler) -> UInt6
 }
 
 
+
+
+public struct BrowserMedia: Equatable, Hashable {
+    public var url: String
+    public var userAgent: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, userAgent: String) {
+        self.url = url
+        self.userAgent = userAgent
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension BrowserMedia: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeBrowserMedia: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BrowserMedia {
+        return
+            try BrowserMedia(
+                url: FfiConverterString.read(from: &buf),
+                userAgent: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: BrowserMedia, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.userAgent, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrowserMedia_lift(_ buf: RustBuffer) throws -> BrowserMedia {
+    return try FfiConverterTypeBrowserMedia.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeBrowserMedia_lower(_ value: BrowserMedia) -> RustBuffer {
+    return FfiConverterTypeBrowserMedia.lower(value)
+}
 
 
 public struct DownloadSnapshot: Equatable, Hashable {
@@ -1472,6 +1796,68 @@ public func FfiConverterTypeSegmentSnapshot_lower(_ value: SegmentSnapshot) -> R
 }
 
 
+public struct VideoPreview: Equatable, Hashable {
+    public var duration: Double?
+    public var bytes: UInt64?
+    public var estimatedSize: Bool
+    public var sizeProfileHeight: UInt32?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(duration: Double?, bytes: UInt64?, estimatedSize: Bool, sizeProfileHeight: UInt32?) {
+        self.duration = duration
+        self.bytes = bytes
+        self.estimatedSize = estimatedSize
+        self.sizeProfileHeight = sizeProfileHeight
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension VideoPreview: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVideoPreview: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VideoPreview {
+        return
+            try VideoPreview(
+                duration: FfiConverterOptionDouble.read(from: &buf),
+                bytes: FfiConverterOptionUInt64.read(from: &buf),
+                estimatedSize: FfiConverterBool.read(from: &buf),
+                sizeProfileHeight: FfiConverterOptionUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: VideoPreview, into buf: inout [UInt8]) {
+        FfiConverterOptionDouble.write(value.duration, into: &buf)
+        FfiConverterOptionUInt64.write(value.bytes, into: &buf)
+        FfiConverterBool.write(value.estimatedSize, into: &buf)
+        FfiConverterOptionUInt32.write(value.sizeProfileHeight, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVideoPreview_lift(_ buf: RustBuffer) throws -> VideoPreview {
+    return try FfiConverterTypeVideoPreview.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVideoPreview_lower(_ value: VideoPreview) -> RustBuffer {
+    return FfiConverterTypeVideoPreview.lower(value)
+}
+
+
 /**
  * Format audio untuk unduhan hanya-audio dari halaman video.
  */
@@ -1792,6 +2178,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionDouble: FfiConverterRustBuffer {
+    typealias SwiftType = Double?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDouble.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDouble.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
     typealias SwiftType = Bool?
 
@@ -1832,6 +2242,78 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeBrowserMediaResolver: FfiConverterRustBuffer {
+    typealias SwiftType = BrowserMediaResolver?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBrowserMediaResolver.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBrowserMediaResolver.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeBrowserMedia: FfiConverterRustBuffer {
+    typealias SwiftType = BrowserMedia?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeBrowserMedia.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeBrowserMedia.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeVideoPreview: FfiConverterRustBuffer {
+    typealias SwiftType = VideoPreview?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeVideoPreview.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeVideoPreview.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -1935,6 +2417,144 @@ fileprivate struct FfiConverterSequenceTypeSegmentSnapshot: FfiConverterRustBuff
         return seq
     }
 }
+private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
+private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
+
+fileprivate let uniffiContinuationHandleMap = UniffiHandleMap<UnsafeContinuation<Int8, Never>>()
+
+fileprivate func uniffiRustCallAsync<F, T>(
+    rustFutureFunc: () -> UInt64,
+    pollFunc: (UInt64, @escaping UniffiRustFutureContinuationCallback, UInt64) -> (),
+    completeFunc: (UInt64, UnsafeMutablePointer<RustCallStatus>) -> F,
+    freeFunc: (UInt64) -> (),
+    liftFunc: (F) throws -> T,
+    errorHandler: ((RustBuffer) throws -> Swift.Error)?
+) async throws -> T {
+    // Make sure to call the ensure init function since future creation doesn't have a
+    // RustCallStatus param, so doesn't use makeRustCall()
+    uniffiEnsureOpendownloaderCoreInitialized()
+    let rustFuture = rustFutureFunc()
+    defer {
+        freeFunc(rustFuture)
+    }
+    var pollResult: Int8;
+    repeat {
+        pollResult = await withUnsafeContinuation {
+            pollFunc(
+                rustFuture,
+                { handle, pollResult in
+                    uniffiFutureContinuationCallback(handle: handle, pollResult: pollResult)
+                },
+                uniffiContinuationHandleMap.insert(obj: $0)
+            )
+        }
+    } while pollResult != UNIFFI_RUST_FUTURE_POLL_READY
+
+    return try liftFunc(makeRustCall(
+        { completeFunc(rustFuture, $0) },
+        errorHandler: errorHandler
+    ))
+}
+
+// Callback handlers for an async calls.  These are invoked by Rust when the future is ready.  They
+// lift the return value or error and resume the suspended function.
+fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: Int8) {
+    if let continuation = try? uniffiContinuationHandleMap.remove(handle: handle) {
+        continuation.resume(returning: pollResult)
+    } else {
+        print("uniffiFutureContinuationCallback invalid handle")
+    }
+}
+private func uniffiTraitInterfaceCallAsync<T>(
+    makeCall: @escaping () async throws -> T,
+    handleSuccess: @escaping (T) -> (),
+    handleError: @escaping (Int8, RustBuffer) -> (),
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // Note: it's important we call either `handleSuccess` or `handleError` exactly once.  Each
+        // call consumes an Arc reference, which means there should be no possibility of a double
+        // call.  The following code is structured so that will will never call both `handleSuccess`
+        // and `handleError`, even in the face of weird errors.
+        //
+        // On platforms that need extra machinery to make C-ABI calls, like JNA or ctypes, it's
+        // possible that we fail to make either call.  However, it doesn't seem like this is
+        // possible on Swift since swift can just make the C call directly.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
+    makeCall: @escaping () async throws -> T,
+    handleSuccess: @escaping (T) -> (),
+    handleError: @escaping (Int8, RustBuffer) -> (),
+    lowerError: @escaping (E) -> RustBuffer,
+    droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+) {
+    let task = Task {
+        // See the note in uniffiTraitInterfaceCallAsync for details on `handleSuccess` and
+        // `handleError`.
+        var callResult: T
+        do {
+            callResult = try await makeCall()
+        } catch let error as E {
+            handleError(CALL_ERROR, lowerError(error))
+            return
+        } catch {
+            handleError(CALL_UNEXPECTED_ERROR, FfiConverterString.lower(String(describing: error)))
+            return
+        }
+        handleSuccess(callResult)
+    }
+    let handle = UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.insert(obj: task)
+    droppedCallback.pointee = UniffiForeignFutureDroppedCallbackStruct(
+        handle: handle,
+        free: uniffiForeignFutureDroppedCallback
+    )
+}
+
+// Borrow the callback handle map implementation to store foreign future handles
+// TODO: consolidate the handle-map code (https://github.com/mozilla/uniffi-rs/pull/1823)
+fileprivate let UNIFFI_FOREIGN_FUTURE_HANDLE_MAP = UniffiHandleMap<UniffiForeignFutureTask>()
+
+// Protocol for tasks that handle foreign futures.
+//
+// Defining a protocol allows all tasks to be stored in the same handle map.  This can't be done
+// with the task object itself, since has generic parameters.
+fileprivate protocol UniffiForeignFutureTask {
+    func cancel()
+}
+
+extension Task: UniffiForeignFutureTask {}
+
+private func uniffiForeignFutureDroppedCallback(handle: UInt64) {
+    do {
+        let task = try UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.remove(handle: handle)
+        // Set the cancellation flag on the task.  If it's still running, the code can check the
+        // cancellation flag or call `Task.checkCancellation()`.  If the task has completed, this is
+        // a no-op.
+        task.cancel()
+    } catch {
+        print("uniffiForeignFutureDroppedCallback: handle missing from handlemap")
+    }
+}
+
+// For testing
+public func uniffiForeignFutureHandleCountOpendownloaderCore() -> Int {
+    UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
+}
 /**
  * Versi library, untuk ditampilkan di layar About dan log diagnostik.
  */
@@ -1979,10 +2599,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_opendownloader_core_checksum_func_is_page_url() != 57173) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_opendownloader_core_checksum_method_browsermediaresolver_resolve() != 62817) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_opendownloader_core_checksum_method_downloadengine_add_download() != 10454) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendownloader_core_checksum_method_downloadengine_cancel() != 15822) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_opendownloader_core_checksum_method_downloadengine_inspect_video() != 10569) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendownloader_core_checksum_method_downloadengine_pause() != 37790) {
@@ -2009,7 +2635,11 @@ private let initializationResult: InitializationResult = {
     if (uniffi_opendownloader_core_checksum_constructor_downloadengine_new() != 30375) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_opendownloader_core_checksum_constructor_downloadengine_with_browser() != 32995) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
+    uniffiCallbackInitBrowserMediaResolver()
     uniffiCallbackInitIpcAddHandler()
     return InitializationResult.ok
 }()

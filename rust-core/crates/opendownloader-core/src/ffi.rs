@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::engine::{DownloadRequest, Engine, EngineConfig};
+use crate::engine::{BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, VideoPreview};
 use crate::error::Error;
 use crate::ipc_server::{AddHandler, IpcConfig, IpcServer};
 use crate::manager::{Manager, TaskSnapshot, TaskState};
@@ -218,6 +218,13 @@ impl DownloadEngine {
     /// `db_path`: berkas SQLite untuk checkpoint resume (dibuat kalau belum ada).
     #[uniffi::constructor]
     pub fn new(db_path: String, settings: EngineSettings) -> Result<Arc<Self>, EngineError> {
+        Self::with_browser(db_path, settings, None)
+    }
+
+    #[uniffi::constructor]
+    pub fn with_browser(
+        db_path: String, settings: EngineSettings, browser: Option<Arc<dyn BrowserMediaResolver>>,
+    ) -> Result<Arc<Self>, EngineError> {
         if settings.max_segments == 0 || settings.max_segments > MAX_SEGMENTS_LIMIT {
             return Err(EngineError::InvalidRequest(format!(
                 "max_segments harus 1 sampai {MAX_SEGMENTS_LIMIT}"
@@ -234,7 +241,7 @@ impl DownloadEngine {
             max_retries: settings.max_retries,
             ..EngineConfig::default()
         };
-        let engine = Arc::new(Engine::new(config, store)?);
+        let engine = Arc::new(Engine::new(config, store)?.with_browser_resolver(browser));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(RUNTIME_WORKER_THREADS)
             .thread_name("opendownloader")
@@ -260,6 +267,14 @@ impl DownloadEngine {
             audio: spec.audio_format,
         };
         Ok(self.manager.add(request)?)
+    }
+
+    pub async fn inspect_video(
+        &self, url: String, page: String, max_height: Option<u32>, audio: Option<AudioFormat>,
+    ) -> Option<VideoPreview> {
+        self.runtime.as_ref()?.spawn(async move {
+            crate::engine::video_preview(&url, &page, max_height.map(u64::from), audio).await
+        }).await.ok().flatten()
     }
 
     pub fn pause(&self, id: u64) -> Result<(), EngineError> {

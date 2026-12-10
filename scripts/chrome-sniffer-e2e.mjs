@@ -1,10 +1,11 @@
 // Uji ujung-ke-ujung sniffer HLS di Chrome TERPISAH (headless, profil sementara) lewat DevTools Protocol
 // pada pipe. Tidak menyentuh Chrome yang sedang Anda pakai.
 //
-// Pakai: [E2E_KIND=hls|dash|file|page] node scripts/chrome-sniffer-e2e.mjs <port-server-uji> [<folder-ekstensi>]
+// Pakai: [E2E_KIND=hls|dash|file|page|iframe] node scripts/chrome-sniffer-e2e.mjs <port-server-uji> [<folder-ekstensi>]
 //   page: tidak butuh server luar. Skrip menyajikan halaman `streamable.com/e2e` sendiri (nama
 //   itu dipetakan ke 127.0.0.1 hanya di Chrome sementara) dan memeriksa entri halaman yt-dlp.
 //   Argumen port diabaikan; tombol tidak diklik supaya tidak ada unduhan yt-dlp ke app Anda.
+//   iframe: server dan native host uji disediakan skrip. Tidak menghubungi aplikasi terpasang.
 //
 // Server uji harus menyajikan halaman uji yang memuat manifest lewat fetch:
 //   hls  (default): /test.html     -> /index.m3u8
@@ -13,7 +14,7 @@
 // Skrip memeriksa: (1) playlist terdeteksi dan masuk daftar tab, (2) badge jumlah, (3) status host
 // dari popup, (4) tombol Download (pesan `download-media`) benar-benar menyampaikan ke app.
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,17 +22,35 @@ import { fileURLToPath } from "node:url";
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const EXPECTED_ID = "jolkcoggmnijojigdpimplhfplkiifno";
 const kind = process.env.E2E_KIND ?? "hls";
-if (!["hls", "dash", "file", "page"].includes(kind)) {
-  console.error("E2E_KIND harus hls, dash, file, atau page");
+if (!["hls", "dash", "file", "page", "iframe"].includes(kind)) {
+  console.error("E2E_KIND harus hls, dash, file, page, atau iframe");
   process.exit(2);
 }
 const PAGE = { hls: "/test.html", dash: "/test-dash.html", file: "/test-file.html", page: "/e2e" }[kind];
 const MANIFEST = { hls: "/index.m3u8", dash: "/manifest.mpd", file: "/clip.mp4", page: "/e2e" }[kind];
 let port = process.argv[2];
 let pageServer;
-if (kind === "page") {
+if (kind === "page" || kind === "iframe") {
   const { createServer } = await import("node:http");
   pageServer = createServer((req, res) => {
+    if (kind === "iframe") {
+      const iframeOrigin = "http://player.test:" + pageServer.address().port;
+      if (req.url === "/embed") {
+        res.setHeader("content-type", "text/html");
+        return res.end(`<script>
+          fetch("/video.m3u8").then(r => r.text());
+          fetch("/private.m3u8", { referrerPolicy: "no-referrer" }).then(r => r.text());
+        </script>`);
+      }
+      if (req.url.endsWith(".m3u8")) {
+        const expected = req.url === "/video.m3u8" ? iframeOrigin + "/embed" : undefined;
+        res.statusCode = req.headers.referer === expected ? 200 : 403;
+        res.setHeader("content-type", "application/vnd.apple.mpegurl");
+        return res.end("#EXTM3U\n#EXT-X-ENDLIST\n");
+      }
+      res.setHeader("content-type", "text/html");
+      return res.end('<iframe src="' + iframeOrigin + '/embed"></iframe>');
+    }
     res.setHeader("content-type", "text/html");
     res.end('<!doctype html><title>Me at the zoo - Streamable</title><body style="margin:0"><video id="v" style="width:640px;height:360px;background:#222"></video><div id="out">ready</div>');
   });
@@ -47,7 +66,48 @@ const profile = mkdtempSync(join(tmpdir(), "odl-chrome-e2e-"));
 
 // Profil sementara tidak mewarisi manifest native messaging host; salin yang dipasang install-native-host.sh.
 const hostManifest = join(homedir(), "Library/Application Support/Google/Chrome/NativeMessagingHosts/com.opendownloader.chrome_host.json");
-if (existsSync(hostManifest)) {
+if (kind === "iframe") {
+  const host = join(profile, "test-host");
+  const hostDirectory = join(profile, "NativeMessagingHosts");
+  mkdirSync(hostDirectory, { recursive: true });
+  // Host lokal membaca pesan ADD_DOWNLOAD sungguhan dan mencoba ulang request ke server uji.
+  writeFileSync(host, "#!" + process.execPath + "\n" + `
+    const fs = require("node:fs");
+    function read(size) {
+      const data = Buffer.alloc(size);
+      for (let offset = 0; offset < size;) {
+        const count = fs.readSync(0, data, offset, size - offset);
+        if (!count) throw new Error("pesan tidak lengkap");
+        offset += count;
+      }
+      return data;
+    }
+    async function run() {
+      const message = JSON.parse(read(read(4).readUInt32LE()));
+      if (message.action === "PING") return { ok: true, appVersion: "test" };
+      const { url, referrer } = message.payload;
+      const media = new URL(url);
+      if (message.action !== "ADD_DOWNLOAD" || media.origin !== "http://player.test:${port}") {
+        throw new Error("permintaan di luar server uji");
+      }
+      const response = await fetch("http://127.0.0.1:${port}" + media.pathname, {
+        headers: referrer ? { Referer: referrer } : {},
+      });
+      await response.text();
+      return { ok: response.ok, error: response.ok ? undefined : { message: "HTTP " + response.status } };
+    }
+    run().catch(error => ({ ok: false, error: { message: error.message } })).then(reply => {
+      const body = Buffer.from(JSON.stringify(reply));
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(body.length);
+      fs.writeSync(1, Buffer.concat([size, body]));
+    });
+  `, { mode: 0o700 });
+  writeFileSync(join(hostDirectory, "com.opendownloader.chrome_host.json"), JSON.stringify({
+    name: "com.opendownloader.chrome_host", description: "OpenDownloader test host", path: host,
+    type: "stdio", allowed_origins: ["chrome-extension://" + EXPECTED_ID + "/"],
+  }));
+} else if (existsSync(hostManifest)) {
   mkdirSync(join(profile, "NativeMessagingHosts"), { recursive: true });
   copyFileSync(hostManifest, join(profile, "NativeMessagingHosts", "com.opendownloader.chrome_host.json"));
 } else {
@@ -60,6 +120,7 @@ const chrome = spawn(
     `--user-data-dir=${profile}`, "--headless=new", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
     "--no-first-run", "--no-default-browser-check", "--disable-sync",
     ...(kind === "page" ? ["--host-resolver-rules=MAP streamable.com 127.0.0.1"] : []),
+    ...(kind === "iframe" ? ["--host-resolver-rules=MAP player.test 127.0.0.1", "--no-proxy-server"] : []),
     "about:blank",
   ],
   { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
@@ -140,6 +201,39 @@ try {
     await send("Log.enable", {}, page);
   }
   const origin = kind === "page" ? `http://streamable.com:${port}` : `http://127.0.0.1:${port}`;
+  if (kind === "iframe") {
+    await send("Page.navigate", { url: origin }, page);
+    let media;
+    let tabId;
+    for (let i = 0; i < 20; i += 1) {
+      const stored = await evaluate(sw, "chrome.storage.session.get(null)");
+      const [key, list] = Object.entries(stored).find(([k]) => k.startsWith("media:")) ?? [];
+      if (list?.length === 2) {
+        media = list;
+        tabId = Number(key.split(":")[1]);
+        break;
+      }
+      await sleep(250);
+    }
+    if (!media) throw new Error("dua manifest dari iframe tidak terdeteksi");
+
+    const player = "http://player.test:" + port;
+    const popup = await attach((await send("Target.createTarget", {
+      url: `chrome-extension://${id}/popup/popup.html`,
+    })).targetId);
+    for (let i = 0; i < 20; i += 1) {
+      if (await evaluate(popup, "typeof chrome.runtime?.sendMessage === 'function'")) break;
+      await sleep(250);
+    }
+    for (const [path, referrer] of [["/video.m3u8", player + "/embed"], ["/private.m3u8", null]]) {
+      const url = player + path;
+      check(media.find((entry) => entry.url === url)?.referrer === referrer, "Referer asli " + path);
+      const message = { type: "download-media", tabId, url, kind: "hls" };
+      const result = await evaluate(popup, "chrome.runtime.sendMessage(" + JSON.stringify(message) + ")");
+      check(result?.ok === true, "host memuat ulang " + path, result);
+    }
+    throw new SkipRest();
+  }
   await send("Page.navigate", { url: `${origin}${PAGE}` }, page);
   await sleep(2500);
   const out = await evaluate(page, "document.getElementById('out').textContent");

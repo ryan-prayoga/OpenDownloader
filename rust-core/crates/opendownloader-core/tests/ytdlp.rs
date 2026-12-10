@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use opendownloader_core::engine::{list_video_qualities, parts_dir, DownloadRequest, Engine, EngineConfig, Outcome, Progress};
+use opendownloader_core::engine::{list_video_qualities, parts_dir, BrowserMedia, BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, Outcome, Progress};
 use opendownloader_core::error::Error;
 use opendownloader_core::storage::Store;
 use opendownloader_core::ytdlp::AudioFormat;
 use tokio_util::sync::CancellationToken;
+
+mod support;
+use support::{ServerConfig, TestServer};
 
 const PAGE_URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 
@@ -56,6 +59,185 @@ echo "odl-p finished 300 300 NA"
 printf 'VIDEO-BYTES' > "$HOME_DIR/result.mp4"
 echo "odl-final $HOME_DIR/result.mp4"
 "#;
+
+#[tokio::test]
+async fn unknown_html_page_uses_the_existing_ytdlp_download_path() {
+    let server = TestServer::start(ServerConfig::new(vec![])
+        .with_route("/watch", "<html><title>Embedded video</title></html>", "text/html")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let ytdlp = fake_ytdlp(dir.path(), "generic.sh", TWO_STREAMS);
+    let engine = engine(dir.path(), Some(ytdlp));
+    let dest = dir.path().join("watch");
+    let request = DownloadRequest { url: server.url("/watch"), ..request(&dest) };
+    let progress = Arc::new(Progress::default());
+
+    let outcome = engine.download(request, Arc::clone(&progress), CancellationToken::new()).await;
+
+    assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: 11 });
+    assert_eq!(progress.final_path(), Some(dest.with_extension("mp4")));
+    assert_eq!(std::fs::read(dest.with_extension("mp4")).unwrap(), b"VIDEO-BYTES");
+}
+
+struct TestBrowser(String);
+
+#[async_trait::async_trait]
+impl BrowserMediaResolver for TestBrowser {
+    async fn resolve(&self, page_url: String) -> Option<BrowserMedia> {
+        assert!(page_url.ends_with("/watch.html"));
+        Some(BrowserMedia { url: self.0.clone(), user_agent: "Test browser".to_owned() })
+    }
+}
+
+struct AnchorBrowser(Option<String>);
+
+#[async_trait::async_trait]
+impl BrowserMediaResolver for AnchorBrowser {
+    async fn resolve(&self, page_url: String) -> Option<BrowserMedia> {
+        assert!(page_url.ends_with("/watch.html#second-video"));
+        self.0.clone().map(|url| BrowserMedia { url, user_agent: "Test browser".to_owned() })
+    }
+}
+
+#[tokio::test]
+async fn anchored_html_uses_the_selected_source_and_never_the_page_wide_extractor() {
+    let clip = b"selected clip";
+    let server = TestServer::start(ServerConfig::new(vec![])
+        .with_route("/watch.html", "<html><title>Two videos</title></html>", "text/html")
+        .with_route("/bird-video.mp4", clip.as_slice(), "video/mp4")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let ytdlp = fake_ytdlp(dir.path(), "first-video.sh", TWO_STREAMS);
+    let dest = dir.path().join("watch.html");
+    let url = format!("{}#second-video", server.url("/watch.html"));
+    let progress = Arc::new(Progress::default());
+    let with_candidate = engine(dir.path(), Some(ytdlp.clone()))
+        .with_browser_resolver(Some(Arc::new(AnchorBrowser(Some(server.url("/bird-video.mp4"))))));
+    let spec = DownloadRequest { url: url.clone(), ..request(&dest) };
+    let outcome = with_candidate.download(spec, Arc::clone(&progress), CancellationToken::new()).await;
+
+    let output = dir.path().join("bird-video.mp4");
+    assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: clip.len() as u64 });
+    assert_eq!(progress.final_path(), Some(output.clone()));
+    assert_eq!(std::fs::read(output).unwrap(), clip);
+
+    let no_candidate = engine(dir.path(), Some(ytdlp)).with_browser_resolver(Some(Arc::new(AnchorBrowser(None))));
+    let spec = DownloadRequest { url, ..request(&dest) };
+    let outcome = no_candidate.download(spec, Arc::new(Progress::default()), CancellationToken::new()).await;
+    assert!(matches!(outcome, Err(Error::Unsupported(_))));
+    assert!(!dest.exists() && !dest.with_extension("mp4").exists());
+}
+
+#[tokio::test]
+async fn browser_source_replaces_an_unextractable_html_page_without_overwriting_a_file() {
+    let video = b"browser video";
+    let server = TestServer::start(ServerConfig::new(vec![])
+        .with_route("/watch.html", "<html><title>Video added by JS</title></html>", "text/html")
+        .with_route("/media", video.as_slice(), "video/webm")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let ytdlp = fake_ytdlp(dir.path(), "unsupported.sh", "echo 'ERROR: Unsupported URL: test' >&2; exit 1");
+    let engine = engine(dir.path(), Some(ytdlp)).with_browser_resolver(Some(Arc::new(TestBrowser(server.url("/media")))));
+    let dest = dir.path().join("watch.html");
+    std::fs::write(dest.with_extension("webm"), b"another download").unwrap();
+    let request = DownloadRequest { url: server.url("/watch.html"), ..request(&dest) };
+    let progress = Arc::new(Progress::default());
+    let outcome = engine.download(request, Arc::clone(&progress), CancellationToken::new()).await;
+
+    assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: video.len() as u64 });
+    let output = dir.path().join("watch (1).webm");
+    assert_eq!(progress.final_path(), Some(output.clone()));
+    assert_eq!(std::fs::read(output).unwrap(), video);
+    assert_eq!(std::fs::read(dest.with_extension("webm")).unwrap(), b"another download");
+    assert!(!dest.exists() && !parts_dir(&dest).exists());
+}
+
+#[tokio::test]
+async fn player_frame_discovered_by_browser_retries_ytdlp_with_the_embed_url() {
+    let server = TestServer::start(ServerConfig::new(vec![])
+        .with_route("/watch.html", "<html><title>Embedded player</title></html>", "text/html")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"
+for arg in "$@"; do
+    test "$arg" != "--cookies" || exit 2
+done
+case "$arg" in
+    */watch.html)
+        printf 'OLD-PARTIAL' > "$HOME_DIR/result.mp4"
+        echo "ERROR: Unsupported URL: $arg" >&2
+        exit 1
+        ;;
+    'https://player.vimeo.com/video/328769500?h=example'|\
+    'https://www.youtube.com/embed/M7lc1UVf-VE?start=20'|\
+    'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE'|\
+    'https://www.dailymotion.com/embed/video/x84sh87'|\
+    'https://geo.dailymotion.com/player/x8lr5.html?video=x84sh87&mute=true'|\
+    'https://geo.dailymotion.com/player.html?video=x84sh87')
+        test ! -e "$HOME_DIR/result.mp4" || exit 3
+        printf 'VIDEO-FROM-IFRAME' > "$HOME_DIR/result.mp4"
+        echo "odl-final $HOME_DIR/result.mp4"
+        ;;
+    *) exit 4 ;;
+esac
+"#;
+    let ytdlp = fake_ytdlp(dir.path(), "embed.sh", script);
+    for (index, embed) in [
+        "https://player.vimeo.com/video/328769500?h=example",
+        "https://www.youtube.com/embed/M7lc1UVf-VE?start=20",
+        "https://www.youtube-nocookie.com/embed/M7lc1UVf-VE",
+        "https://www.dailymotion.com/embed/video/x84sh87",
+        "https://geo.dailymotion.com/player/x8lr5.html?video=x84sh87&mute=true",
+        "https://geo.dailymotion.com/player.html?video=x84sh87",
+    ].into_iter().enumerate() {
+        let engine = engine(dir.path(), Some(ytdlp.clone())).with_browser_resolver(Some(Arc::new(TestBrowser(embed.to_owned()))));
+        let dest = dir.path().join(format!("watch-{index}.html"));
+        let request = DownloadRequest {
+            url: server.url("/watch.html"),
+            headers: vec![("Cookie".to_owned(), "page=only".to_owned())],
+            ..request(&dest)
+        };
+        let outcome = engine.download(request, Arc::new(Progress::default()), CancellationToken::new()).await;
+
+        assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: 17 }, "{embed}");
+        assert_eq!(std::fs::read(dest.with_extension("mp4")).unwrap(), b"VIDEO-FROM-IFRAME");
+        assert!(!parts_dir(&dest).exists());
+    }
+}
+
+#[tokio::test]
+#[ignore = "butuh yt-dlp dan ffmpeg lokal"]
+async fn real_ytdlp_extracts_a_video_from_an_unknown_html_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("fixture.mp4");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=size=160x90:rate=10", "-t", "1", "-c:v", "libx264"])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let video = std::fs::read(clip).unwrap();
+    let page = r#"<!doctype html><title>Embedded clip</title><video controls src="/clip.mp4"></video>"#;
+    let plain = "<!doctype html><title>No video</title>";
+    let server = TestServer::start(ServerConfig::new(vec![])
+        .with_route("/watch.html", page, "text/html")
+        .with_route("/plain", plain, "text/html")
+        .with_route("/clip.mp4", video.clone(), "video/mp4")).await;
+    let store = Arc::new(Store::open(&dir.path().join("state.db")).unwrap());
+    let engine = Engine::new(EngineConfig::default(), store).unwrap();
+    let dest = dir.path().join("watch.html");
+    let request_for = |route, dest: &Path| DownloadRequest { url: server.url(route), ..request(dest) };
+    let progress = Arc::new(Progress::default());
+
+    let outcome = engine.download(request_for("/watch.html", &dest), Arc::clone(&progress), CancellationToken::new()).await;
+
+    assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: video.len() as u64 });
+    let output = progress.final_path().expect("fallback harus menghasilkan berkas video");
+    assert_eq!(output.extension().and_then(|ext| ext.to_str()), Some("mp4"));
+    assert_eq!(std::fs::read(output).unwrap(), video);
+    assert!(!dest.exists());
+
+    let dest = dir.path().join("plain");
+    let outcome = engine.download(request_for("/plain", &dest), Arc::new(Progress::default()), CancellationToken::new()).await;
+    assert_eq!(outcome.unwrap(), Outcome::Completed { bytes: plain.len() as u64 });
+    assert_eq!(std::fs::read_to_string(dest).unwrap(), plain);
+}
 
 #[tokio::test]
 async fn completes_and_moves_result_to_dest() {

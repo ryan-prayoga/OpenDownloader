@@ -28,6 +28,28 @@ struct DownloadStoreTests {
         #expect(store.items.map(\.title) == ["report v2.pdf"])
     }
 
+    @Test("multiple selected videos use their media URLs and other pasted links are still accepted")
+    func addSelectedVideos() throws {
+        let (store, engine) = makeStore()
+        let page = try #require(URL(string: "https://example.com/demo/"))
+        let tokyo = try #require(URL(string: "https://example.com/tokyo.mp4"))
+        let bird = try #require(URL(string: "https://media.example.com/bird-video.mp4"))
+        let choices = [
+            WebVideoChoice(url: tokyo, userAgent: "Main WebKit"),
+            WebVideoChoice(url: bird, userAgent: "Frame WebKit"),
+        ]
+
+        #expect(store.addLinks(
+            from: "\(page.absoluteString)\nhttps://example.com/report.pdf", selectedVideos: [page: choices]) == 3)
+        #expect(engine.specs.map(\.url) == [tokyo.absoluteString, bird.absoluteString, "https://example.com/report.pdf"])
+        #expect(engine.specs.map(\.destPath) == ["/tmp/dl/tokyo.mp4", "/tmp/dl/bird-video.mp4", "/tmp/dl/report.pdf"])
+        #expect(engine.specs.map(\.headers) == [
+            [HeaderField(name: "User-Agent", value: "Main WebKit")],
+            [HeaderField(name: "User-Agent", value: "Frame WebKit")],
+            [],
+        ])
+    }
+
     @Test("the video quality cap is passed to the engine and can change between downloads")
     func videoHeight() {
         let (store, engine) = makeStore()
