@@ -91,6 +91,17 @@ struct DownloadListView: View {
             )
             .equatable()
             .onTapGesture { clicked(item.id) }
+            .overlay(alignment: .leading) {
+                // Tepat di atas ikon berkas.
+                if item.snapshot.state == .completed && !store.isSelecting {
+                    FileDragHandle(
+                        file: item.destination, onClick: { clicked(item.id) },
+                        onMoved: { store.fileMoved(item.id, to: $0) }
+                    )
+                    .frame(width: 52)
+                    .accessibilityHidden(true)
+                }
+            }
             .contextMenu { contextMenu(for: item) }
             .transition(.materialize)
         }

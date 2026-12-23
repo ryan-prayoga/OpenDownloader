@@ -99,6 +99,13 @@ final class DownloadStore {
     @ObservationIgnored private let fileExists: (URL) -> Bool
     @ObservationIgnored private let trashFile: (URL) throws -> Void
     @ObservationIgnored private var requests: [UInt64: URL] = [:]
+    @ObservationIgnored private var specs: [UInt64: DownloadSpec] = [:]
+    /// Dari sesi sebelumnya dan belum dilanjutkan.
+    @ObservationIgnored private var untouched: Set<UInt64> = []
+    /// Lokasi baru berkas yang dipindah dengan menyeretnya; engine hanya tahu lokasi lamanya.
+    @ObservationIgnored private var movedPaths: [UInt64: String] = [:]
+    @ObservationIgnored private var unfinishedURL: URL?
+    @ObservationIgnored private var savedUnfinished: [UnfinishedDownload] = []
     @ObservationIgnored private var knownStates: [UInt64: DownloadState] = [:]
     @ObservationIgnored private var hidden: Set<UInt64> = []
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -114,6 +121,7 @@ final class DownloadStore {
         now: @escaping () -> Date = Date.init,
         scheduleDefaults: UserDefaults? = nil,
         historyURL: URL? = nil,
+        unfinishedURL: URL? = nil,
         trashFile: @escaping (URL) throws -> Void = DownloadStore.moveToTrash
     ) {
         self.engine = engine
@@ -123,6 +131,7 @@ final class DownloadStore {
         self.now = now
         self.scheduleDefaults = scheduleDefaults
         self.historyURL = historyURL
+        self.unfinishedURL = unfinishedURL
         if let data = scheduleDefaults?.data(forKey: Self.scheduleKey),
             let saved = try? JSONDecoder().decode([ScheduledDownload].self, from: data)
         {
@@ -149,6 +158,41 @@ final class DownloadStore {
                 lastError = "Could not read download history: \(error.localizedDescription)"
             }
         }
+        restoreUnfinished()
+    }
+
+    /// Daftarkan lagi unduhan yang belum selesai ke engine, dijeda. Tidak ada yang mulai sendiri.
+    private func restoreUnfinished() {
+        guard let unfinishedURL else { return }
+        let saved: [UnfinishedDownload]
+        do {
+            saved = try JSONDecoder().decode([UnfinishedDownload].self, from: Data(contentsOf: unfinishedURL))
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            // Sama dengan riwayat: jangan menimpa berkas yang tidak bisa dibaca.
+            self.unfinishedURL = nil
+            lastError = "Could not read unfinished downloads: \(error.localizedDescription)"
+            return
+        }
+        for entry in saved {
+            guard let url = URL(string: entry.url) else { continue }
+            do {
+                let id = try engine.restoreDownload(
+                    spec: entry.spec, totalBytes: entry.totalBytes, downloadedBytes: entry.downloadedBytes,
+                    resumable: entry.resumable, error: entry.error)
+                requests[id] = url
+                specs[id] = entry.spec
+                untouched.insert(id)
+                completionWindowChoices[id] = entry.showsCompletionWindow
+                // Kegagalan lama tidak diberitahukan lagi.
+                knownStates[id] = entry.error == nil ? .paused : .failed
+            } catch {
+                lastError = "Could not restore a download: \(Self.message(for: error))"
+            }
+        }
+        savedUnfinished = saved
+        synchronizeDownloads(notify: false)
     }
 
     // MARK: Turunan
@@ -283,6 +327,7 @@ final class DownloadStore {
 
     func setShowsCompletionWindow(_ show: Bool, for id: UInt64) {
         completionWindowChoices[id] = show
+        saveUnfinished()
     }
 
     private static func matches(_ item: DownloadItem, _ selection: SidebarSelection) -> Bool {
@@ -437,6 +482,7 @@ final class DownloadStore {
 
         let id = try engine.addDownload(spec: spec)
         requests[id] = url
+        specs[id] = spec
         // Jendela saat selesai juga ditahan untuk rombongan; bisa dinyalakan per unduhan.
         if isBatch { completionWindowChoices[id] = false }
         refresh()
@@ -505,7 +551,16 @@ final class DownloadStore {
     // MARK: Kontrol
 
     func pause(_ id: UInt64) { control { try engine.pause(id: id) } }
-    func resume(_ id: UInt64) { control { try engine.resume(id: id) } }
+    func resume(_ id: UInt64) {
+        untouched.remove(id)
+        control { try engine.resume(id: id) }
+    }
+
+    /// Dijeda di sesi ini. Yang dibiarkan sejak aplikasi dibuka tidak dihitung, supaya sisa lama tidak
+    /// menahan aksi "setelah selesai".
+    var pausedCount: Int {
+        items.filter { $0.snapshot.state == .paused && !untouched.contains($0.id) }.count
+    }
 
     func cancel(_ id: UInt64) {
         control { try engine.cancel(id: id) }
@@ -520,6 +575,20 @@ final class DownloadStore {
 
     func resumeAll() {
         for item in items where item.snapshot.state == .paused { resume(item.id) }
+    }
+
+    // MARK: Memindahkan
+
+    /// Berkas `id` sudah dipindah ke `url`, misalnya diseret ke folder lain.
+    func fileMoved(_ id: UInt64, to url: URL) {
+        guard let item = item(id), item.snapshot.state == .completed, item.destination.path != url.path else { return }
+        if let index = restoredItems.firstIndex(where: { $0.id == id }) {
+            restoredItems[index] = item.moved(to: url.path)
+        } else {
+            movedPaths[id] = url.path
+        }
+        historyNeedsSave = true
+        synchronizeDownloads(notify: false)
     }
 
     // MARK: Menghapus
@@ -620,6 +689,19 @@ final class DownloadStore {
     /// Simpan unduhan yang selesai sejak polling terakhir, tanpa memulai jadwal atau membuka jendela.
     func flushHistory() {
         synchronizeDownloads(notify: false)
+        saveUnfinished(includingProgress: true)
+    }
+
+    /// Dipanggil saat aplikasi ditutup. Engine menahan sampai 1 MiB per segmen di memori; menjeda
+    /// menuliskannya, jadi unduhan berlanjut dari titik terakhir. Menunggu paling lama `timeout`.
+    func suspendForQuit(timeout: TimeInterval = 2) {
+        func running() -> [UInt64] {
+            engine.snapshots().filter { $0.state == .downloading && !hidden.contains($0.id) }.map(\.id)
+        }
+        for id in running() { try? engine.pause(id: id) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !running().isEmpty && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        flushHistory()
     }
 
     private func synchronizeDownloads(notify: Bool) {
@@ -630,8 +712,9 @@ final class DownloadStore {
         for snapshot in engine.snapshots() {
             guard let url = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
 
-            let item = DownloadItem(
+            var item = DownloadItem(
                 sourceHost: url.host(percentEncoded: false), snapshot: snapshot, sourceURL: url)
+            if let path = movedPaths[snapshot.id] { item = item.moved(to: path) }
             if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
             if snapshot.state == .failed, knownStates[snapshot.id] != .failed { failures.append(item) }
             knownStates[snapshot.id] = snapshot.state
@@ -645,7 +728,9 @@ final class DownloadStore {
             if remaining != selectedIDs { selectedIDs = remaining }
         }
         if !completions.isEmpty { historyNeedsSave = true }
+        // Riwayat dulu: kalau terputus di antaranya, yang selesai tercatat dua kali, bukan hilang.
         saveHistory()
+        saveUnfinished()
         guard notify else { return }
         completions.forEach { onCompleted?($0) }
         failures.forEach { onFailed?($0) }
@@ -661,6 +746,31 @@ final class DownloadStore {
             historyNeedsSave = false
         } catch {
             let message = "Could not save download history: \(error.localizedDescription)"
+            if lastError != message { lastError = message }
+        }
+    }
+
+    /// Ditulis kalau daftar atau statusnya berubah. Progres saja tidak: engine menyimpannya sendiri,
+    /// jadi cukup ditulis saat aplikasi ditutup (`includingProgress`).
+    private func saveUnfinished(includingProgress: Bool = false) {
+        guard let unfinishedURL else { return }
+        let current = items.compactMap { item -> UnfinishedDownload? in
+            guard item.snapshot.state != .completed, let spec = specs[item.id] else { return nil }
+            return UnfinishedDownload(
+                spec: spec, snapshot: item.snapshot, showsCompletionWindow: completionWindowChoices[item.id])
+        }
+        func withoutProgress(_ list: [UnfinishedDownload]) -> [UnfinishedDownload] {
+            list.map { var entry = $0; entry.downloadedBytes = 0; return entry }
+        }
+        guard includingProgress ? current != savedUnfinished : withoutProgress(current) != withoutProgress(savedUnfinished)
+        else { return }
+        do {
+            try JSONEncoder().encode(current).write(to: unfinishedURL, options: .atomic)
+            // Tautannya bisa berisi token.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unfinishedURL.path)
+            savedUnfinished = current
+        } catch {
+            let message = "Could not save unfinished downloads: \(error.localizedDescription)"
             if lastError != message { lastError = message }
         }
     }

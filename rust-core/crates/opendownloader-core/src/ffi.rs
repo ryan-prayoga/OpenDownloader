@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::engine::{BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, VideoPreview};
+use crate::engine::{BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, SavedProgress, VideoPreview};
 use crate::error::Error;
 use crate::ipc_server::{AddHandler, IpcConfig, IpcServer};
 use crate::manager::{Manager, TaskSnapshot, TaskState};
@@ -81,6 +81,23 @@ pub struct DownloadSpec {
     /// Hanya audio (M4A atau MP3) untuk halaman video (yt-dlp). `None` = video.
     #[uniffi(default = None)]
     pub audio_format: Option<AudioFormat>,
+}
+
+impl DownloadSpec {
+    fn into_request(self) -> Result<DownloadRequest, EngineError> {
+        let dest = PathBuf::from(&self.dest_path);
+        if !dest.is_absolute() {
+            return Err(EngineError::InvalidRequest("dest_path must be an absolute path".to_owned()));
+        }
+        Ok(DownloadRequest {
+            url: self.url,
+            dest,
+            headers: self.headers.into_iter().map(|h| (h.name, h.value)).collect(),
+            expected_sha256: self.expected_sha256,
+            max_height: self.max_height.filter(|h| *h > 0).map(u64::from),
+            audio: self.audio_format,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -254,19 +271,17 @@ impl DownloadEngine {
     }
 
     pub fn add_download(&self, spec: DownloadSpec) -> Result<u64, EngineError> {
-        let dest = PathBuf::from(&spec.dest_path);
-        if !dest.is_absolute() {
-            return Err(EngineError::InvalidRequest("dest_path must be an absolute path".to_owned()));
-        }
-        let request = DownloadRequest {
-            url: spec.url,
-            dest,
-            headers: spec.headers.into_iter().map(|h| (h.name, h.value)).collect(),
-            expected_sha256: spec.expected_sha256,
-            max_height: spec.max_height.filter(|h| *h > 0).map(u64::from),
-            audio: spec.audio_format,
-        };
-        Ok(self.manager.add(request)?)
+        Ok(self.manager.add(spec.into_request()?)?)
+    }
+
+    /// Daftarkan lagi unduhan yang belum selesai dari sesi sebelumnya, tanpa memulainya.
+    /// Berstatus `Failed` kalau `error` diisi, selain itu `Paused`; `resume` melanjutkannya.
+    pub fn restore_download(
+        &self, spec: DownloadSpec, total_bytes: Option<u64>, downloaded_bytes: u64, resumable: Option<bool>,
+        error: Option<String>,
+    ) -> Result<u64, EngineError> {
+        let saved = SavedProgress { total: total_bytes, downloaded: downloaded_bytes, resumable };
+        Ok(self.manager.restore(spec.into_request()?, saved, error)?)
     }
 
     pub async fn inspect_video(

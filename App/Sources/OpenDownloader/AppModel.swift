@@ -57,6 +57,7 @@ final class AppModel {
     @ObservationIgnored private var engine: DownloadEngine?
     @ObservationIgnored private var terminationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private let settings = AppSettings()
+    @ObservationIgnored private let keepAwake = KeepAwake()
 
     init() {
         notifications.configure()
@@ -75,13 +76,15 @@ final class AppModel {
                 settings: EngineSettings(
                     maxSegments: UInt32(settings.maxConnections), minSegmentSizeBytes: 1_048_576, maxRetries: 5),
                 browser: videoResolver)
+            let folder = database.deletingLastPathComponent()
             let store = DownloadStore(
                 engine: engine, downloadsFolder: settings.downloadsFolder, scheduleDefaults: .standard,
-                historyURL: database.deletingLastPathComponent().appendingPathComponent("completed-downloads.json"))
-            store.onRefresh = { [finish, settings] items in
+                historyURL: folder.appendingPathComponent("completed-downloads.json"),
+                unfinishedURL: folder.appendingPathComponent("unfinished-downloads.json"))
+            store.onRefresh = { [weak store, finish, settings, keepAwake] items in
                 let active = items.filter { $0.snapshot.state == .downloading }.count
-                let paused = items.filter { $0.snapshot.state == .paused }.count
-                finish.update(active: active, paused: paused, action: settings.finishAction)
+                keepAwake.update(isDownloading: active > 0)
+                finish.update(active: active, paused: store?.pausedCount ?? 0, action: settings.finishAction)
                 finish.tick()
             }
             store.sessionResolver = GofileSessionResolver()
@@ -99,7 +102,7 @@ final class AppModel {
             }
             AppDelegate.quitPrompt = { [store] isAutomatic in
                 store.refresh()
-                return QuitPrompt(states: store.items.map(\.snapshot.state), isAutomatic: isAutomatic)
+                return QuitPrompt(snapshots: store.items.map(\.snapshot), isAutomatic: isAutomatic)
             }
             self.engine = engine
             self.store = store
@@ -108,7 +111,7 @@ final class AppModel {
             terminationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification, object: nil, queue: .main
             ) { [engine, store] _ in
-                MainActor.assumeIsolated { store.flushHistory() }
+                MainActor.assumeIsolated { store.suspendForQuit() }
                 engine.stopIpc()
             }
             if settings.notificationsEnabled { notifications.requestAuthorization() }

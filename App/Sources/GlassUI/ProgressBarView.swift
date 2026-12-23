@@ -14,7 +14,8 @@ public struct ProgressBarView: View {
     public var body: some View {
         Group {
             if fraction == nil && status == .downloading {
-                ProgressView().progressViewStyle(.linear)
+                // Ukurannya dikunci: di jendela dengan kontrol besar, bar bawaan jadi jauh lebih tebal.
+                ProgressView().progressViewStyle(.linear).controlSize(.small)
             } else {
                 let value = status == .completed ? 1 : min(max(fraction ?? 0, 0), 1)
                 // `ProgressView` tetap dipakai supaya VoiceOver mengenalinya sebagai indikator progres.

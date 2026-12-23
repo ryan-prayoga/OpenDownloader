@@ -21,6 +21,14 @@ struct DownloadItem: Identifiable, Equatable {
     }
 
     var id: UInt64 { snapshot.id }
+
+    /// Unduhan yang sama dengan berkas di `path`.
+    func moved(to path: String) -> DownloadItem {
+        var snapshot = snapshot
+        snapshot.destPath = path
+        return DownloadItem(sourceHost: sourceHost, snapshot: snapshot, sourceURL: sourceURL)
+    }
+
     /// `isDirectory` harus disebut; tanpanya URL memeriksa berkasnya di disk setiap kali dibuat.
     var destination: URL { URL(fileURLWithPath: snapshot.destPath, isDirectory: false) }
 

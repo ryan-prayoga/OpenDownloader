@@ -14,7 +14,8 @@ struct DownloadWindowView: View {
         Group {
             if let store = model.store, let downloadID, let item = store.item(downloadID) {
                 DownloadDetail(store: store, item: item, close: { dismiss() })
-                    // Tanpa ini semua jendela bernama "Download" di menu Window dan Mission Control.
+                    // Untuk menu Window dan Mission Control. Tidak ditampilkan di titlebar, karena nama
+                    // berkasnya sudah ada tepat di bawahnya.
                     .navigationTitle(item.title)
             } else {
                 // Dibatalkan, dibersihkan dari daftar, atau jendela sisa sesi sebelumnya.
@@ -26,6 +27,8 @@ struct DownloadWindowView: View {
         .frame(width: 460)
         .translucentWindow()
         .background(WindowAccessor { [model] window in
+            // Titlebar kosong, jadi jendela boleh diseret dari mana saja.
+            window.isMovableByWindowBackground = true
             if let downloadID { model.downloadWindows.windowAppeared(window, for: downloadID) }
         })
     }
@@ -36,7 +39,9 @@ extension View {
     @ViewBuilder
     fileprivate func translucentWindow() -> some View {
         if #available(macOS 15.0, *) {
-            containerBackground(.regularMaterial, for: .window).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            containerBackground(.regularMaterial, for: .window)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .toolbar(removing: .title)
         } else {
             background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         }
@@ -48,28 +53,54 @@ private final class DeletionPrompt: ObservableObject {
     @Published var request: DeletionRequest?
 }
 
+/// Tanda centang sesaat setelah tautan disalin.
+private final class CopyFeedback: ObservableObject {
+    @Published private(set) var isShown = false
+    private var reset: Task<Void, Never>?
+
+    func show() {
+        isShown = true
+        reset?.cancel()
+        reset = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { self?.isShown = false }
+        }
+    }
+}
+
 private struct DownloadDetail: View {
     let store: DownloadStore
     let item: DownloadItem
     let close: () -> Void
     @StateObject private var prompt = DeletionPrompt()
+    @StateObject private var copied = CopyFeedback()
 
     var body: some View {
         let card = item.cardModel
         let isActive = card.status != .completed && card.status != .cancelled
         // Urutan menurut kepentingan: berkas apa, sejauh mana, opsi, lalu tindakan.
-        VStack(alignment: .leading, spacing: GlassMetrics.dialogSpacing) {
-            identity(host: card.host)
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 8) {
+                identity(host: card.host)
+                    .overlay {
+                        if card.status == .completed {
+                            FileDragHandle(file: item.destination, onMoved: { store.fileMoved(item.id, to: $0) })
+                                .accessibilityHidden(true)
+                        }
+                    }
+                if let link = item.sourceURL { copyButton(link) }
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 progress(card)
                 // Hanya keadaan yang perlu diketahui sebelum menekan Pause; sisanya ada di inspector.
                 if isActive && item.snapshot.resumable == false {
-                    noResumeWarning
+                    noResumeWarning.transition(.materialize)
                 }
             }
 
-            if isActive {
+            // Setelah gagal tidak ada yang akan selesai sampai dicoba lagi.
+            if isActive && card.status != .failed {
                 Toggle(
                     "Show this window when the download completes",
                     isOn: Binding(
@@ -77,15 +108,18 @@ private struct DownloadDetail: View {
                         set: { store.setShowsCompletionWindow($0, for: item.id) })
                 )
                 .toggleStyle(.checkbox)
+                .controlSize(.regular)
+                .foregroundStyle(.secondary)
+                .transition(.materialize)
             }
-
-            Divider()
 
             buttons(card.status)
         }
+        .motion(value: card.status)
         .controlSize(.large)
         .glassButtons()
-        .padding(GlassMetrics.dialogInset)
+        .padding([.horizontal, .bottom], GlassMetrics.dialogInset)
+        .padding(.top, 8)
         .sheet(item: $prompt.request) { request in
             DeleteConfirmationView(
                 request: request,
@@ -98,50 +132,81 @@ private struct DownloadDetail: View {
         }
     }
 
-    /// Nama berkas, asalnya, dan tempat menyimpannya.
+    /// Nama berkas, lalu asal dan tempat menyimpannya dalam satu baris.
     private func identity(host: String?) -> some View {
         let folder = item.destination.deletingLastPathComponent().path
-        return HStack(alignment: .top, spacing: 12) {
-            FileTypeIcon(fileName: item.title, size: 44)
+        let place = (folder as NSString).abbreviatingWithTildeInPath
+        return HStack(spacing: 12) {
+            FileTypeIcon(fileName: item.title, size: 48)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.headline).lineLimit(2).truncationMode(.middle)
-                Group {
-                    if let host {
-                        Label(host, systemImage: "globe")
-                    }
-                    Label((folder as NSString).abbreviatingWithTildeInPath, systemImage: "folder")
-                        .help(folder)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+                Text(item.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(item.title)
+                Text(host.map { "\($0) → \(place)" } ?? place)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(folder)
+                    .accessibilityLabel(host.map { "From \($0), saved to \(place)" } ?? "Saved to \(place)")
             }
             Spacer(minLength: 0)
         }
     }
 
-    /// Satu blok: persen, status, dan sisa waktu di atas bar; ukuran dan kecepatan di bawahnya.
+    private func copyButton(_ link: URL) -> some View {
+        Button {
+            FileActions.copyLink(link)
+            copied.show()
+        } label: {
+            Image(systemName: copied.isShown ? "checkmark" : "link").contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(GlassIconButtonStyle())
+        .motion(GlassMotion.touch, value: copied.isShown)
+        .help(copied.isShown ? "Copied" : "Copy Link")
+        .accessibilityLabel(copied.isShown ? "Copied" : "Copy Link")
+    }
+
+    /// Angka besar dan sisa waktu di atas bar; ukuran dan kecepatan di bawahnya.
     private func progress(_ card: DownloadCardModel) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // Persen tidak berarti lagi setelah selesai, dan tidak ada kalau server tidak menyebut ukurannya.
+        let failed = card.status == .failed
+        let percent = card.status == .completed || failed ? nil : card.fraction.map(Formatting.percent(fraction:))
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let fraction = card.fraction {
-                    Text(card.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
-                        .font(.title2.weight(.semibold))
-                        .contentTransition(.numericText(value: fraction))
-                        .motion(value: Formatting.percent(fraction: fraction))
-                }
-                StatusBadge(card.status)
+                // Setelah gagal yang penting adalah kegagalannya, bukan sampai mana.
+                Text(failed ? "Download failed" : percent ?? card.sizeText())
+                    .font(.largeTitle.weight(.semibold))
+                    .contentTransition(.numericText(value: card.fraction ?? 0))
+                    .motion(value: percent)
+                    .textSelection(.enabled)
                 Spacer(minLength: 8)
-                if let timeRemaining = card.timeRemaining {
-                    Text(timeRemaining).font(.callout)
+                // Selama mengunduh bar dan sisa waktu sudah menjelaskan statusnya.
+                if failed {
+                    Image(systemName: card.status.symbolName)
+                        .font(.title2)
+                        .foregroundStyle(card.status.tint)
+                        .accessibilityHidden(true)
+                        .transition(.materialize)
+                } else if card.status != .downloading {
+                    StatusBadge(card.status).transition(.materialize)
+                } else if let timeRemaining = card.timeRemaining {
+                    Text(timeRemaining).font(.body).foregroundStyle(.secondary).transition(.opacity)
                 }
             }
-            .monospacedDigit()
 
             ProgressBarView(fraction: card.fraction, status: card.status)
 
-            if card.status == .failed, let message = card.errorMessage {
+            if card.status == .completed {
+                Text("Drag the icon to a folder to move the file.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+            }
+
+            if failed, let message = card.errorMessage {
                 Text(message)
                     .font(.callout)
                     .textSelection(.enabled)
@@ -149,18 +214,21 @@ private struct DownloadDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Text(card.sizeText()).textSelection(.enabled)
-                Spacer(minLength: 8)
-                // Satu-satunya info kecepatan di jendela ini.
-                if card.status == .downloading {
-                    Text(Formatting.speed(card.speedBytesPerSecond))
+            let showsSize = percent != nil || (failed && card.downloadedBytes > 0)
+            if showsSize || card.status == .downloading {
+                HStack {
+                    if showsSize { Text(card.sizeText()).textSelection(.enabled) }
+                    Spacer(minLength: 8)
+                    // Satu-satunya info kecepatan di jendela ini.
+                    if card.status == .downloading {
+                        Text(Formatting.speed(card.speedBytesPerSecond))
+                    }
                 }
+                .font(.callout)
+                .foregroundStyle(.secondary)
             }
-            .font(.callout)
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
         }
+        .monospacedDigit()
     }
 
     /// Satu baris pendek; penjelasannya ada di tooltip.
@@ -178,7 +246,8 @@ private struct DownloadDetail: View {
     // sedang diketik di aplikasi lain tidak boleh menjeda, membatalkan, atau membuka apa pun.
     private func buttons(_ status: DownloadStatus) -> some View {
         HStack {
-            // Tindakan destruktif sendirian di kiri, jauh dari tombol yang sering ditekan.
+            // Tindakan destruktif sendirian di kiri dan tanpa kaca, supaya tidak bersaing dengan
+            // tombol yang sering ditekan.
             switch status {
             case .downloading, .paused:
                 removeButton("Cancel Download…")
@@ -200,18 +269,20 @@ private struct DownloadDetail: View {
             } else {
                 Button("Close", action: close)
             }
+            // Berwarna hanya kalau unduhan menunggu pengguna; selama berjalan tidak ada yang mendesak.
             switch status {
             case .downloading:
                 Button("Pause") { store.pause(item.id) }
             case .paused:
-                Button("Resume") { store.resume(item.id) }
+                Button("Resume") { store.resume(item.id) }.glassButtons(prominent: true)
             case .failed:
-                Button("Retry") { store.resume(item.id) }
+                Button("Retry") { store.resume(item.id) }.glassButtons(prominent: true)
             case .completed:
                 Button("Open") {
                     FileActions.open(item.destination)
                     close()
                 }
+                .glassButtons(prominent: true)
             case .cancelled:
                 EmptyView()
             }
@@ -222,6 +293,9 @@ private struct DownloadDetail: View {
         Button(title, role: .destructive) {
             prompt.request = store.deletionRequest(downloads: [item.id])
         }
+        .buttonStyle(GlassToolbarButtonStyle())
+        // Tulisannya sejajar dengan isi di atasnya; ruang tombolnya menonjol ke tepi.
+        .padding(.leading, -12)
     }
 }
 

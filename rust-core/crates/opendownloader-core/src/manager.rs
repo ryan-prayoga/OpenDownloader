@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 use crate::checksum::normalize_sha256;
-use crate::engine::{DownloadRequest, Engine, Outcome, Progress, SegmentProgress};
+use crate::engine::{DownloadRequest, Engine, Outcome, Progress, SavedProgress, SegmentProgress};
 use crate::error::{Error, Result};
 use crate::http::RequestHeaders;
 use crate::speed::SpeedMeter;
@@ -110,6 +110,24 @@ impl Manager {
 
     /// Mulai unduhan baru. Menolak `dest` yang sedang dipakai unduhan lain yang belum selesai.
     pub fn add(&self, request: DownloadRequest) -> Result<TaskId> {
+        let task = self.insert(request, Progress::default(), TaskState::Downloading, None)?;
+        let id = task.id;
+        self.spawn(task);
+        Ok(id)
+    }
+
+    /// Daftarkan lagi unduhan dari sesi sebelumnya tanpa memulainya: `Failed` kalau ada `error`,
+    /// selain itu `Paused`. `resume` melanjutkannya dari data parsial yang masih ada.
+    pub fn restore(&self, request: DownloadRequest, saved: SavedProgress, error: Option<String>) -> Result<TaskId> {
+        let progress = Progress::default();
+        self.engine.load_saved_progress(&request, &saved, &progress);
+        let state = if error.is_some() { TaskState::Failed } else { TaskState::Paused };
+        Ok(self.insert(request, progress, state, error)?.id)
+    }
+
+    fn insert(
+        &self, request: DownloadRequest, progress: Progress, state: TaskState, error: Option<String>,
+    ) -> Result<Arc<Task>> {
         // Validasi lebih dulu supaya permintaan cacat ditolak langsung dan tidak jadi tugas `Failed`.
         RequestHeaders::new(&request.headers)?;
         if let Some(sha256) = &request.expected_sha256 {
@@ -128,20 +146,17 @@ impl Manager {
         let task = Arc::new(Task {
             id,
             request,
-            progress: Arc::new(Progress::default()),
+            progress: Arc::new(progress),
             inner: Mutex::new(Inner {
-                state: TaskState::Downloading,
+                state,
                 intent: Intent::None,
                 cancel: CancellationToken::new(),
-                error: None,
+                error,
                 speed: SpeedMeter::new(),
             }),
         });
         tasks.insert(id, Arc::clone(&task));
-        drop(tasks);
-
-        self.spawn(task);
-        Ok(id)
+        Ok(task)
     }
 
     /// Jeda unduhan yang sedang berjalan. Idempoten pada unduhan yang sudah `Paused`.

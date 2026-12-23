@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Diisi `AppModel`; `nil` = tidak ada unduhan yang akan hilang.
+    /// Diisi `AppModel`; `nil` = tidak ada unduhan yang berjalan.
     static var quitPrompt: (_ isAutomatic: Bool) -> QuitPrompt? = { _ in nil }
     /// Aplikasi sedang ditutup oleh aksi "setelah selesai", bukan oleh pengguna.
     static var isQuittingAutomatically = false
@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .warning
         alert.messageText = prompt.title
         alert.informativeText = prompt.message
-        // Return membatalkan: Quit yang tidak disengaja tidak boleh membuang unduhan.
+        // Return membatalkan: Quit yang tidak disengaja tidak boleh menghentikan unduhan.
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit").hasDestructiveAction = true
         sender.activate(ignoringOtherApps: true)

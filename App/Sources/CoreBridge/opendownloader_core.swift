@@ -823,6 +823,12 @@ public protocol DownloadEngineProtocol: AnyObject, Sendable {
     
     func pause(id: UInt64) throws 
     
+    /**
+     * Daftarkan lagi unduhan yang belum selesai dari sesi sebelumnya, tanpa memulainya.
+     * Berstatus `Failed` kalau `error` diisi, selain itu `Paused`; `resume` melanjutkannya.
+     */
+    func restoreDownload(spec: DownloadSpec, totalBytes: UInt64?, downloadedBytes: UInt64, resumable: Bool?, error: String?) throws  -> UInt64
+    
     func resume(id: UInt64) throws 
     
     func snapshot(id: UInt64) throws  -> DownloadSnapshot
@@ -962,6 +968,24 @@ open func pause(id: UInt64)throws   {try rustCallWithError(FfiConverterTypeEngin
         FfiConverterUInt64.lower(id),uniffiCallStatus
     )
 }
+}
+    
+    /**
+     * Daftarkan lagi unduhan yang belum selesai dari sesi sebelumnya, tanpa memulainya.
+     * Berstatus `Failed` kalau `error` diisi, selain itu `Paused`; `resume` melanjutkannya.
+     */
+open func restoreDownload(spec: DownloadSpec, totalBytes: UInt64?, downloadedBytes: UInt64, resumable: Bool?, error: String?)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+        uniffiCallStatus in
+    uniffi_opendownloader_core_fn_method_downloadengine_restore_download(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDownloadSpec_lower(spec),
+        FfiConverterOptionUInt64.lower(totalBytes),
+        FfiConverterUInt64.lower(downloadedBytes),
+        FfiConverterOptionBool.lower(resumable),
+        FfiConverterOptionString.lower(error),uniffiCallStatus
+    )
+})
 }
     
 open func resume(id: UInt64)throws   {try rustCallWithError(FfiConverterTypeEngineError_lift) {
@@ -2612,6 +2636,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendownloader_core_checksum_method_downloadengine_pause() != 37790) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_opendownloader_core_checksum_method_downloadengine_restore_download() != 24993) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_opendownloader_core_checksum_method_downloadengine_resume() != 22027) {

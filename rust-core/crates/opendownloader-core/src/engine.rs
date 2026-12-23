@@ -92,6 +92,14 @@ pub struct DownloadRequest {
     pub audio: Option<crate::ytdlp::AudioFormat>,
 }
 
+/// Kemajuan yang diingat aplikasi untuk unduhan dari sesi sebelumnya.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SavedProgress {
+    pub total: Option<u64>,
+    pub downloaded: u64,
+    pub resumable: Option<bool>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     /// Berkas lengkap, terverifikasi (kalau diminta), dan sudah berada di `dest`.
@@ -355,6 +363,38 @@ impl Engine {
             (true, Some(total)) => self.download_segmented(job, total, progress, cancel).await,
             _ => self.download_stream(job, progress, cancel).await,
         }
+    }
+
+    /// Isi `progress` untuk unduhan dari sesi sebelumnya sebelum dilanjutkan. Catatan di database
+    /// lebih dipercaya daripada `saved`, karena diperbarui terus selama unduhan berjalan.
+    pub fn load_saved_progress(&self, request: &DownloadRequest, saved: &SavedProgress, progress: &Progress) {
+        progress.set_total(saved.total);
+        if let Some(resumable) = saved.resumable {
+            progress.set_resumable(resumable);
+        }
+        // Yang tidak bisa dilanjutkan akan mengulang dari awal, jadi tidak ada yang sudah diterima.
+        progress.set_downloaded(if saved.resumable == Some(true) { saved.downloaded } else { 0 });
+
+        let Some(record) = dest_key(&request.dest)
+            .and_then(|key| self.store.find_resumable(&request.url, &key))
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        // Syarat yang sama dengan `prepare_segments`, kecuali jawaban server yang belum diketahui.
+        let part_intact = std::fs::metadata(part_path(&request.dest)).is_ok_and(|m| m.len() == record.total);
+        progress.set_total(Some(record.total));
+        progress.set_resumable(record.validator.is_some());
+        if record.validator.is_none() || !part_intact {
+            progress.set_downloaded(0);
+            return;
+        }
+        progress.set_downloaded(record.segments.iter().map(|s| s.done).sum());
+        progress.set_segments(
+            record.segments.iter().map(|s| s.range).collect(),
+            Arc::new(record.segments.iter().map(|s| AtomicU64::new(s.done)).collect()),
+        );
     }
 
     /// Hapus data parsial dan catatan resume untuk `dest` (dipakai saat unduhan dibatalkan).

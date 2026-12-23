@@ -40,7 +40,7 @@ To update, replace the app in Applications. For the extension, replace the folde
 
 ## Limitations
 
-- Unfinished downloads are not kept when you quit; the app asks first. Completed and scheduled downloads are.
+- Unfinished downloads come back paused when you reopen the app. Browser sign-ins are not saved, so a download that needs one has to be started again from the browser.
 - DRM-protected video is not supported.
 - Not signed with an Apple Developer ID, and there is no Intel build.
 

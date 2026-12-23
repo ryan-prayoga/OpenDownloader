@@ -37,6 +37,20 @@ final class FakeEngine: DownloadEngineProtocol, @unchecked Sendable {
         }
     }
 
+    func restoreDownload(
+        spec: DownloadSpec, totalBytes: UInt64?, downloadedBytes: UInt64, resumable: Bool?, error: String?
+    ) throws -> UInt64 {
+        let id = try addDownload(spec: spec)
+        lock.withLock {
+            _calls[_calls.count - 1] = "restore \(id)"
+            _snapshots[id] = DownloadSnapshot(
+                id: id, destPath: spec.destPath, state: error == nil ? .paused : .failed, totalBytes: totalBytes,
+                downloadedBytes: downloadedBytes, speedBytesPerSec: 0, segments: [], errorMessage: error,
+                resumable: resumable)
+        }
+        return id
+    }
+
     func pause(id: UInt64) throws {
         try lock.withLock {
             if let error = failPause { throw error }

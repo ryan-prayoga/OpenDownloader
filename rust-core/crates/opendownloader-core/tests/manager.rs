@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use opendownloader_core::engine::{part_path, DownloadRequest, Engine, EngineConfig};
+use opendownloader_core::engine::{part_path, DownloadRequest, Engine, EngineConfig, SavedProgress};
 use opendownloader_core::error::Error;
 use opendownloader_core::manager::{Manager, TaskId, TaskSnapshot, TaskState};
 use opendownloader_core::storage::Store;
@@ -338,4 +338,74 @@ async fn segment_progress_follows_received_bytes_not_only_flushed_buffers() {
         "jumlah segmen {segment_sum} tertinggal jauh dari total {}",
         snap.downloaded_bytes
     );
+}
+
+impl Harness {
+    /// Manajer baru di atas database yang sama, seperti aplikasi yang dibuka ulang.
+    fn reopened(&self) -> Manager {
+        let engine = Engine::new(EngineConfig::default(), Arc::clone(&self.store)).unwrap();
+        Manager::new(Arc::new(engine), Handle::current())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_download_waits_and_then_continues_from_the_saved_data() {
+    let body = pattern(2 * MIB);
+    let mut h = Harness::new(slow(body.clone())).await;
+    let id = h.manager.add(h.request("a.bin")).unwrap();
+    h.wait_downloaded(id, 300 * KIB as u64).await;
+    h.manager.pause(id).unwrap();
+    let paused = h.wait_state(id, TaskState::Paused).await;
+    let sent = h.server.body_bytes_sent();
+
+    h.manager = h.reopened();
+    // Angka yang diingat aplikasi sengaja salah: catatan di database yang berlaku.
+    let saved = SavedProgress { total: Some(5), downloaded: 1, resumable: Some(true) };
+    let id = h.manager.restore(h.request("a.bin"), saved, None).unwrap();
+    let restored = h.manager.snapshot(id).unwrap();
+    assert_eq!(restored.state, TaskState::Paused);
+    assert_eq!(restored.total_bytes, Some(body.len() as u64));
+    assert!(restored.downloaded_bytes > 0 && restored.downloaded_bytes <= paused.downloaded_bytes);
+    assert_eq!(restored.resumable, Some(true));
+    assert_eq!(restored.segments.len(), paused.segments.len());
+    assert_eq!(h.server.body_bytes_sent(), sent, "tidak boleh mulai sendiri");
+
+    h.server.update(|c| c.chunk_delay = Duration::ZERO);
+    h.manager.resume(id).unwrap();
+    h.wait_state(id, TaskState::Completed).await;
+    assert!(same_bytes(&h.dest("a.bin"), &body));
+    assert!(h.server.body_bytes_sent() - sent < body.len() as u64 - 100 * KIB as u64);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restoring_without_usable_data_shows_nothing_received() {
+    let h = Harness::new(ServerConfig::new(pattern(64 * KIB))).await;
+    let stream = SavedProgress { total: Some(900), downloaded: 500, resumable: Some(false) };
+    let id = h.manager.restore(h.request("a.bin"), stream, None).unwrap();
+    let snap = h.manager.snapshot(id).unwrap();
+    assert_eq!((snap.total_bytes, snap.downloaded_bytes, snap.resumable), (Some(900), 0, Some(false)));
+
+    // HLS dan sejenisnya tidak punya catatan di database, tetapi potongannya tersimpan.
+    let pieces = SavedProgress { total: None, downloaded: 500, resumable: Some(true) };
+    let id = h.manager.restore(h.request("b.bin"), pieces, Some("boom".to_owned())).unwrap();
+    let snap = h.manager.snapshot(id).unwrap();
+    assert_eq!((snap.state, snap.downloaded_bytes), (TaskState::Failed, 500));
+    assert_eq!(snap.error.as_deref(), Some("boom"));
+    h.manager.resume(id).unwrap();
+    assert_eq!(h.wait_state(id, TaskState::Completed).await.error, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_restored_download_removes_its_saved_data() {
+    let mut h = Harness::new(slow(pattern(2 * MIB))).await;
+    let id = h.manager.add(h.request("a.bin")).unwrap();
+    h.wait_downloaded(id, 300 * KIB as u64).await;
+    h.manager.pause(id).unwrap();
+    h.wait_state(id, TaskState::Paused).await;
+
+    h.manager = h.reopened();
+    let id = h.manager.restore(h.request("a.bin"), SavedProgress::default(), None).unwrap();
+    h.manager.cancel(id).unwrap();
+    assert!(!part_path(&h.dest("a.bin")).exists());
+    assert!(!h.has_resume_record("a.bin"));
 }

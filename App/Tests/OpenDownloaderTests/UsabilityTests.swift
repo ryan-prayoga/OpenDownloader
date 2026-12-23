@@ -18,20 +18,27 @@ struct UsabilityTests {
 
     // MARK: Quit
 
-    @Test("quitting asks only when something would be lost")
-    func quitPrompt() throws {
-        #expect(QuitPrompt(states: [], isAutomatic: false) == nil)
-        #expect(QuitPrompt(states: [.completed, .completed], isAutomatic: false) == nil)
-        #expect(QuitPrompt(states: [.paused], isAutomatic: false)?.title == "Quit with 1 unfinished download?")
-        let mixed = try #require(QuitPrompt(states: [.downloading, .paused, .failed, .completed], isAutomatic: false))
-        #expect(mixed.title == "Quit with 3 unfinished downloads?")
+    private func snapshot(_ state: DownloadState, resumable: Bool? = true) -> DownloadSnapshot {
+        DownloadSnapshot(
+            id: 1, destPath: "/tmp/a", state: state, totalBytes: nil, downloadedBytes: 0, speedBytesPerSec: 0,
+            segments: [], errorMessage: nil, resumable: resumable)
     }
 
-    @Test("a failed download never holds up an automatic quit or a shutdown, but a running one does")
+    @Test("quitting asks only while something is downloading, and says what starts over")
+    func quitPrompt() throws {
+        #expect(QuitPrompt(snapshots: [], isAutomatic: false) == nil)
+        #expect(QuitPrompt(snapshots: [snapshot(.completed), snapshot(.paused), snapshot(.failed)], isAutomatic: false) == nil)
+        let one = try #require(QuitPrompt(snapshots: [snapshot(.downloading), snapshot(.paused)], isAutomatic: false))
+        #expect(one.title == "Quit with 1 download in progress?" && !one.message.contains("start over"))
+        let restarting = snapshot(.downloading, resumable: false)
+        #expect(QuitPrompt(snapshots: [restarting], isAutomatic: false)?.message.contains("It will start over") == true)
+        let mixed = try #require(QuitPrompt(snapshots: [snapshot(.downloading), restarting], isAutomatic: false))
+        #expect(mixed.title == "Quit with 2 downloads in progress?" && mixed.message.contains("1 of them will start over"))
+    }
+
+    @Test("an automatic quit or a shutdown is never held up, because downloads are kept")
     func automaticQuit() {
-        #expect(QuitPrompt(states: [.failed], isAutomatic: false) != nil)
-        #expect(QuitPrompt(states: [.failed, .completed], isAutomatic: true) == nil)
-        #expect(QuitPrompt(states: [.downloading], isAutomatic: true) != nil)
+        #expect(QuitPrompt(snapshots: [snapshot(.downloading)], isAutomatic: true) == nil)
     }
 
     // MARK: Jadwal
