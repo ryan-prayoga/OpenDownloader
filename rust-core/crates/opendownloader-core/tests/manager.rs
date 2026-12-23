@@ -356,7 +356,8 @@ async fn a_restored_download_waits_and_then_continues_from_the_saved_data() {
     h.wait_downloaded(id, 300 * KIB as u64).await;
     h.manager.pause(id).unwrap();
     let paused = h.wait_state(id, TaskState::Paused).await;
-    let sent = h.server.body_bytes_sent();
+    // Permintaan, bukan byte: server uji masih bisa mengirim satu potongan ke koneksi yang baru ditutup.
+    let requests = h.server.requests().len();
 
     h.manager = h.reopened();
     // Angka yang diingat aplikasi sengaja salah: catatan di database yang berlaku.
@@ -368,7 +369,8 @@ async fn a_restored_download_waits_and_then_continues_from_the_saved_data() {
     assert!(restored.downloaded_bytes > 0 && restored.downloaded_bytes <= paused.downloaded_bytes);
     assert_eq!(restored.resumable, Some(true));
     assert_eq!(restored.segments.len(), paused.segments.len());
-    assert_eq!(h.server.body_bytes_sent(), sent, "tidak boleh mulai sendiri");
+    assert_eq!(h.server.requests().len(), requests, "tidak boleh mulai sendiri");
+    let sent = h.server.body_bytes_sent();
 
     h.server.update(|c| c.chunk_delay = Duration::ZERO);
     h.manager.resume(id).unwrap();
