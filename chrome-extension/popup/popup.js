@@ -1,13 +1,16 @@
-import { AUDIO_FORMATS, DEFAULT_SETTINGS, audioVariant, buildDownloadMediaMessage, formatSize, mediaExtension, parseQualities, qualityVariant } from "../lib/rules.js";
+import { AUDIO_FORMATS, DEFAULT_SETTINGS, audioVariant, buildDownloadMediaMessage, describeSendFailure, formatSize, mediaExtension, parseQualities, qualityVariant } from "../lib/rules.js";
 
 const $ = (id) => document.getElementById(id);
+
+// Langkah yang sama dengan panduan di README dan tombol di Settings aplikasi.
+const SETUP = "Open OpenDownloader, go to Settings > Browser Integration and click “Set Up Browser Connection”.";
 
 const STATES = {
   CONNECTED: { tone: "ok", title: "Connected", detail: (r) => `OpenDownloader ${r.appVersion ?? ""} is running.` },
   APP_NOT_RUNNING: { tone: "warn", title: "OpenDownloader is not running", detail: () => "It will be opened automatically when a download is captured." },
-  HOST_NOT_INSTALLED: { tone: "bad", title: "Native host not installed", detail: () => "Run scripts/install-native-host.sh, then check again." },
-  HOST_FORBIDDEN: { tone: "bad", title: "Native host refused this extension", detail: () => "The extension ID does not match the host manifest. Run scripts/install-native-host.sh again." },
-  HOST_EXITED: { tone: "bad", title: "Native host stopped unexpectedly", detail: () => "Reinstall with scripts/install-native-host.sh." },
+  HOST_NOT_INSTALLED: { tone: "bad", title: "Browser not connected yet", detail: () => `${SETUP} Then check again.` },
+  HOST_FORBIDDEN: { tone: "bad", title: "OpenDownloader refused this extension", detail: () => `Use the extension from the OpenDownloader releases page. ${SETUP}` },
+  HOST_EXITED: { tone: "bad", title: "The connection stopped unexpectedly", detail: () => `${SETUP} Then check again.` },
   UNKNOWN: { tone: "bad", title: "Cannot reach OpenDownloader", detail: (r) => r.detail ?? "Unknown error." },
 };
 
@@ -48,6 +51,10 @@ function renderMedia(tab, media) {
     url.className = "url";
     url.textContent = entry.kind === "page" ? `Best quality · ${shortUrl(entry.url)}` : entry.size ? `${formatSize(entry.size)} · ${shortUrl(entry.url)}` : shortUrl(entry.url);
     url.title = entry.url;
+    // Alasan kegagalan terakhir, di bawah tombol; kosong selama tidak ada masalah.
+    const failure = document.createElement("p");
+    failure.className = "failure";
+    failure.setAttribute("role", "alert");
     const makeButton = (label, target) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -55,22 +62,27 @@ function renderMedia(tab, media) {
       button.addEventListener("click", async () => {
         button.disabled = true;
         button.textContent = "Sending…";
-        const reply = await chrome.runtime.sendMessage(buildDownloadMediaMessage({ tabId: tab.id, entry: target, title: tab.title }));
-        button.textContent = reply?.ok ? "Sent ✓" : "Failed";
-        button.title = reply?.error ?? "";
-        if (!reply?.ok) {
-          button.disabled = false;
-          button.textContent = label;
+        failure.textContent = "";
+        const message = buildDownloadMediaMessage({ tabId: tab.id, entry: target, title: tab.title });
+        const reply = await chrome.runtime.sendMessage(message).catch((error) => ({ ok: false, error: error?.message }));
+        if (reply?.ok) {
+          button.textContent = "Sent ✓";
+          return;
         }
+        button.disabled = false;
+        button.textContent = label;
+        failure.textContent = `Not sent: ${describeSendFailure(reply?.error)}`;
       });
       return button;
     };
     const buttons = [makeButton("Download", entry)];
-    item.append(kind, url, ...buttons);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    item.append(kind, url, actions);
     // Halaman video juga bisa diunduh sebagai audio saja.
     if (entry.kind === "page") {
       for (const format of AUDIO_FORMATS) buttons.push(makeButton(format.toUpperCase(), audioVariant(entry, format)));
-      item.append(...buttons.slice(1));
+      item.classList.add("page");
       const qualities = document.createElement("div");
       qualities.className = "qualities loading";
       qualities.setAttribute("role", "status");
@@ -82,6 +94,8 @@ function renderMedia(tab, media) {
         for (const button of buttons) button.disabled = false;
       });
     }
+    actions.append(...buttons);
+    item.append(failure);
     list.append(item);
   }
 }

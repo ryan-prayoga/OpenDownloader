@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
+import { describeSendFailure,
   DEFAULT_SETTINGS,
   buildAddMessage,
   cookieHeader,
@@ -416,4 +416,12 @@ test("the replay guard stays bounded, forgetting the oldest first", () => {
   const guard = createReplayGuard(3);
   for (let i = 0; i < 5; i += 1) guard.note({ method: "POST", url: `https://x.com/${i}` });
   assert.deepEqual([0, 1, 2, 3, 4].map((i) => guard.canReplay(`https://x.com/${i}`)), [true, true, false, false, false]);
+});
+
+test("a failed send is explained in words, never as a bare status code", () => {
+  for (const code of ["HOST_NOT_INSTALLED", "HOST_FORBIDDEN", "HOST_EXITED", "UNKNOWN"]) {
+    assert.ok(!describeSendFailure(code).includes(code), code);
+  }
+  assert.equal(describeSendFailure("the url has no host"), "the url has no host");
+  assert.equal(describeSendFailure(undefined), describeSendFailure("UNKNOWN"));
 });

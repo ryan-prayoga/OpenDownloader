@@ -358,3 +358,15 @@ export function headerValue(headers, name) {
   const wanted = name.toLowerCase();
   return headers?.find((h) => h.name.toLowerCase() === wanted)?.value;
 }
+
+const SEND_FAILURES = {
+  HOST_NOT_INSTALLED: "this browser is not connected to OpenDownloader yet. See the status above.",
+  HOST_FORBIDDEN: "OpenDownloader refused this extension. See the status above.",
+  HOST_EXITED: "the connection to OpenDownloader stopped. Try again.",
+  UNKNOWN: "OpenDownloader could not be reached. Try again.",
+};
+
+/** Alasan pengiriman gagal untuk popup: kode status diterjemahkan, pesan dari aplikasi apa adanya. */
+export function describeSendFailure(error) {
+  return SEND_FAILURES[error] ?? (error || SEND_FAILURES.UNKNOWN);
+}
