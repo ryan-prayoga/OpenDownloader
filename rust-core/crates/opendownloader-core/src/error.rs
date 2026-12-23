@@ -3,52 +3,52 @@
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("permintaan tidak valid: {0}")]
+    #[error("Invalid request: {0}")]
     InvalidRequest(String),
 
-    #[error("ruang disk tidak cukup untuk {needed} byte")]
+    #[error("Not enough disk space: {needed} bytes needed")]
     NoSpace { needed: u64 },
 
-    #[error("I/O: {0}")]
+    #[error("File error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("database: {0}")]
+    #[error("Database error: {0}")]
     Storage(String),
 
-    #[error("jaringan: {0}")]
+    #[error("Network error: {0}")]
     Network(String),
 
-    #[error("server membalas HTTP {0}")]
+    #[error("{}", http_status_message(*.0))]
     HttpStatus(u16),
 
-    #[error("respons server tidak valid: {0}")]
+    #[error("Invalid server response: {0}")]
     InvalidResponse(String),
 
-    #[error("tujuan sudah ada: {0}")]
+    #[error("The destination already exists: {0}")]
     DestinationExists(String),
 
-    #[error("unduhan #{0} tidak dikenal")]
+    #[error("Unknown download #{0}")]
     UnknownTask(u64),
 
-    #[error("operasi tidak valid pada status saat ini: {0}")]
+    #[error("Not possible right now: {0}")]
     InvalidState(String),
 
-    #[error("tidak didukung: {0}")]
+    #[error("Not supported: {0}")]
     Unsupported(String),
 
-    #[error("instance OpenDownloader lain sudah memakai soket IPC")]
+    #[error("Another copy of OpenDownloader is already connected to the browser")]
     IpcAlreadyRunning,
 
-    #[error("server mengirim halaman web, bukan berkasnya. Tautannya mungkin sekali pakai, kedaluwarsa, atau butuh login; unduh lewat browser")]
+    #[error("The server sent a web page instead of the file. The link may be single-use, expired, or need a login; download it from your browser")]
     WebPage,
 
-    #[error("yt-dlp gagal: {0}")]
+    #[error("yt-dlp failed: {0}")]
     Extractor(String),
 
-    #[error("isi berkas di server berubah selama unduhan")]
+    #[error("The file on the server changed during the download")]
     RemoteChanged,
 
-    #[error("checksum tidak cocok: diharapkan {expected}, didapat {actual}")]
+    #[error("Checksum mismatch: expected {expected}, got {actual}")]
     ChecksumMismatch { expected: String, actual: String },
 }
 
@@ -77,9 +77,28 @@ impl From<rusqlite::Error> for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Kalimat untuk status HTTP yang gagal; yang umum disertai kemungkinan sebabnya.
+fn http_status_message(status: u16) -> String {
+    let hint = match status {
+        401 | 403 => " (access denied; the link may have expired or need a login)",
+        404 | 410 => " (the file was not found)",
+        429 => " (too many requests; try again later)",
+        500..=599 => " (the server has a problem; try again later)",
+        _ => "",
+    };
+    format!("The server responded with HTTP {status}{hint}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_status_messages_name_the_code_and_a_likely_cause() {
+        assert_eq!(Error::HttpStatus(404).to_string(), "The server responded with HTTP 404 (the file was not found)");
+        assert!(Error::HttpStatus(403).to_string().contains("login"));
+        assert_eq!(Error::HttpStatus(418).to_string(), "The server responded with HTTP 418");
+    }
 
     #[test]
     fn network_failures_and_transient_http_statuses_are_retryable() {

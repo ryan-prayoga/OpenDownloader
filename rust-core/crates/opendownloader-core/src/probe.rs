@@ -57,7 +57,7 @@ pub async fn probe(client: &reqwest::Client, url: &str, headers: &RequestHeaders
                 .as_deref()
                 .and_then(parse_content_range)
                 .filter(|r| r.start == 0)
-                .ok_or_else(|| Error::InvalidResponse("Content-Range pada 206 tidak valid".to_owned()))?;
+                .ok_or_else(|| Error::InvalidResponse("invalid Content-Range in a 206 response".to_owned()))?;
             // Total `*` berarti server tidak tahu ukuran penuh: tidak bisa disegmentasi.
             (range.total, range.total.is_some())
         }
@@ -68,7 +68,7 @@ pub async fn probe(client: &reqwest::Client, url: &str, headers: &RequestHeaders
             let total = content_range
                 .as_deref()
                 .and_then(parse_unsatisfied_total)
-                .ok_or_else(|| Error::InvalidResponse("Content-Range pada 416 tidak valid".to_owned()))?;
+                .ok_or_else(|| Error::InvalidResponse("invalid Content-Range in a 416 response".to_owned()))?;
             (Some(total), true)
         }
         code => return Err(Error::HttpStatus(code)),

@@ -52,13 +52,13 @@ impl RequestHeaders {
             let lowered = name.to_ascii_lowercase();
             if RESERVED.contains(&lowered.as_str()) {
                 return Err(Error::InvalidRequest(format!(
-                    "header '{lowered}' dikelola engine dan tidak boleh diatur pemanggil"
+                    "header '{lowered}' is managed by the engine and cannot be set"
                 )));
             }
             let header_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| Error::InvalidRequest(format!("nama header tidak valid: {name:?}")))?;
+                .map_err(|_| Error::InvalidRequest(format!("invalid header name: {name:?}")))?;
             let mut header_value = HeaderValue::from_str(value)
-                .map_err(|_| Error::InvalidRequest(format!("nilai header '{lowered}' tidak valid")))?;
+                .map_err(|_| Error::InvalidRequest(format!("invalid value for header '{lowered}'")))?;
             header_value.set_sensitive(true);
             map.append(header_name, header_value);
         }

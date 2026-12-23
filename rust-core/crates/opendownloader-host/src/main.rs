@@ -39,7 +39,7 @@ struct NoLaunch;
 
 impl Launcher for NoLaunch {
     fn launch(&self) -> io::Result<()> {
-        Err(io::Error::other("peluncuran aplikasi dimatikan (OPENDOWNLOADER_NO_LAUNCH)"))
+        Err(io::Error::other("launching the app is disabled (OPENDOWNLOADER_NO_LAUNCH)"))
     }
 }
 
@@ -60,7 +60,7 @@ impl Launcher for AnyLauncher {
 fn socket_path() -> Result<PathBuf, String> {
     let path = match std::env::var_os("OPENDOWNLOADER_SOCKET") {
         Some(p) => PathBuf::from(p),
-        None => socket_path_in(&PathBuf::from(std::env::var_os("HOME").ok_or("HOME tidak diatur")?)),
+        None => socket_path_in(&PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?)),
     };
     validate_socket_path(&path)?;
     Ok(path)

@@ -58,7 +58,7 @@ impl Engine {
         progress.set_downloaded(0);
         progress.clear_segments();
 
-        let start = Url::parse(&request.url).map_err(|_| Error::InvalidRequest("URL manifest tidak valid".to_owned()))?;
+        let start = Url::parse(&request.url).map_err(|_| Error::InvalidRequest("invalid manifest URL".to_owned()))?;
         let Some(manifest) =
             fetch_bytes(&self.client, &start, &headers, MAX_PLAYLIST_BYTES, self.cfg.max_retries, self.cfg.retry_base_delay, &cancel).await?
         else {
@@ -68,7 +68,7 @@ impl Engine {
 
         let ffmpeg = if plan.tracks.len() > 1 {
             Some(self.usable_ffmpeg().ok_or_else(|| {
-                Error::Unsupported("ffmpeg diperlukan untuk menggabungkan video dan audio DASH (brew install ffmpeg)".to_owned())
+                Error::Unsupported("ffmpeg is required to merge DASH video and audio (brew install ffmpeg)".to_owned())
             })?)
         } else {
             None
@@ -133,7 +133,7 @@ impl Engine {
                 match sniff_container(&inputs[0])? {
                     Container::Fmp4 => {}
                     Container::Ts => {
-                        return Err(Error::InvalidResponse("segmen DASH bukan fMP4 (ISO-BMFF)".to_owned()));
+                        return Err(Error::InvalidResponse("DASH segment is not fMP4 (ISO-BMFF)".to_owned()));
                     }
                 }
                 concat_files(&inputs, &target)?;
@@ -167,10 +167,10 @@ impl Engine {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let child = command.spawn().map_err(|e| Error::Io(std::io::Error::other(format!("ffmpeg tidak bisa dijalankan: {e}"))))?;
+        let child = command.spawn().map_err(|e| Error::Io(std::io::Error::other(format!("could not run ffmpeg: {e}"))))?;
         let finished = tokio::select! {
             out = child.wait_with_output() => out,
-            _ = cancel.cancelled() => return Err(Error::Network("dibatalkan saat merakit MP4".to_owned())),
+            _ = cancel.cancelled() => return Err(Error::Network("cancelled while assembling the MP4".to_owned())),
         };
         let out = finished.map_err(Error::Io)?;
         if out.status.success() && std::fs::metadata(output).is_ok_and(|m| m.len() > 0) {
@@ -178,6 +178,6 @@ impl Engine {
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
         let tail: String = stderr.trim().chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
-        Err(Error::Io(std::io::Error::other(format!("ffmpeg gagal menggabungkan video dan audio: {tail}"))))
+        Err(Error::Io(std::io::Error::other(format!("ffmpeg could not merge video and audio: {tail}"))))
     }
 }

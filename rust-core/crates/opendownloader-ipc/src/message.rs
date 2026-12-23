@@ -97,7 +97,7 @@ impl AddDownload {
     /// Validasi ringan yang dipakai di host dan di aplikasi (aplikasi tidak mempercayai host).
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.url.len() > MAX_URL_BYTES {
-            return Err("url terlalu panjang");
+            return Err("the url is too long");
         }
         let prefix = self.url.get(..8).unwrap_or(&self.url).to_ascii_lowercase();
         let scheme_len = if prefix.starts_with("https://") {
@@ -105,23 +105,23 @@ impl AddDownload {
         } else if prefix.starts_with("http://") {
             7
         } else {
-            return Err("url harus http:// atau https://");
+            return Err("the url must start with http:// or https://");
         };
         if self.url.len() == scheme_len || self.url[scheme_len..].starts_with('/') {
-            return Err("url tidak punya host");
+            return Err("the url has no host");
         }
         if self.url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err("url mengandung spasi atau karakter kontrol");
+            return Err("the url contains spaces or control characters");
         }
 
         if self.audio_format.as_deref().is_some_and(|v| !matches!(v, "m4a" | "mp3")) {
-            return Err("audioFormat harus m4a atau mp3");
+            return Err("audioFormat must be m4a or mp3");
         }
         if self.max_height.is_some_and(|h| h == 0 || h > MAX_VIDEO_HEIGHT) {
-            return Err("maxHeight di luar rentang");
+            return Err("maxHeight is out of range");
         }
         if self.filename.as_deref().is_some_and(|v| v.len() > MAX_FILENAME_BYTES) {
-            return Err("filename terlalu panjang");
+            return Err("the filename is too long");
         }
         for (value, max, name) in [
             (&self.referrer, MAX_REFERRER_BYTES, "referrer"),
@@ -131,17 +131,17 @@ impl AddDownload {
             let Some(value) = value else { continue };
             if value.len() > max {
                 return Err(match name {
-                    "referrer" => "referrer terlalu panjang",
-                    "cookies" => "cookies terlalu panjang",
-                    _ => "userAgent terlalu panjang",
+                    "referrer" => "the referrer is too long",
+                    "cookies" => "the cookies are too long",
+                    _ => "the userAgent is too long",
                 });
             }
             // Nilai ini menjadi header HTTP: CR/LF akan menyelundupkan header lain.
             if value.chars().any(|c| c.is_control() && c != '\t') {
                 return Err(match name {
-                    "referrer" => "referrer mengandung karakter kontrol",
-                    "cookies" => "cookies mengandung karakter kontrol",
-                    _ => "userAgent mengandung karakter kontrol",
+                    "referrer" => "the referrer contains control characters",
+                    "cookies" => "the cookies contain control characters",
+                    _ => "the userAgent contains control characters",
                 });
             }
         }
@@ -180,7 +180,7 @@ impl Request {
             "ADD_DOWNLOAD" => {
                 let payload = envelope
                     .payload
-                    .ok_or_else(|| fail(code::INVALID_PAYLOAD, "payload wajib ada".to_owned()))?;
+                    .ok_or_else(|| fail(code::INVALID_PAYLOAD, "payload is required".to_owned()))?;
                 let add: AddDownload = serde_json::from_value(payload)
                     .map_err(|e| fail(code::INVALID_PAYLOAD, e.to_string()))?;
                 add.validate().map_err(|m| fail(code::INVALID_PAYLOAD, m.to_owned()))?;
@@ -189,13 +189,13 @@ impl Request {
             "LIST_FORMATS" => {
                 let payload = envelope
                     .payload
-                    .ok_or_else(|| fail(code::INVALID_PAYLOAD, "payload wajib ada".to_owned()))?;
+                    .ok_or_else(|| fail(code::INVALID_PAYLOAD, "payload is required".to_owned()))?;
                 let list: ListFormats = serde_json::from_value(payload)
                     .map_err(|e| fail(code::INVALID_PAYLOAD, e.to_string()))?;
                 list.validate().map_err(|m| fail(code::INVALID_PAYLOAD, m.to_owned()))?;
                 Ok(Request::ListFormats(list))
             }
-            _ => Err(fail(code::UNKNOWN_ACTION, "action tidak dikenal".to_owned())),
+            _ => Err(fail(code::UNKNOWN_ACTION, "unknown action".to_owned())),
         }
     }
 

@@ -301,7 +301,7 @@ impl Engine {
         }
         match request.dest.parent() {
             Some(parent) if parent.as_os_str().is_empty() || parent.is_dir() => {}
-            _ => return Err(Error::InvalidRequest("folder tujuan tidak ada".to_owned())),
+            _ => return Err(Error::InvalidRequest("the destination folder does not exist".to_owned())),
         }
 
         if crate::ytdlp::is_extractor_url(&request.url) {
@@ -482,7 +482,7 @@ impl Engine {
             return if cancel.is_cancelled() {
                 Ok(Outcome::Stopped)
             } else {
-                Err(Error::Network("unduhan berhenti sebelum lengkap".to_owned()))
+                Err(Error::Network("the download stopped before it was complete".to_owned()))
             };
         }
         self.finalize(job, &file, &part, Some(record.id), Some(total)).await
@@ -609,7 +609,7 @@ impl Engine {
             offset += tail;
         }
         if total.is_some_and(|t| t != offset) {
-            return Err(Error::Network("body berakhir sebelum ukuran penuh tercapai".to_owned()));
+            return Err(Error::Network("the connection closed before the whole file arrived".to_owned()));
         }
         Ok(Some(offset))
     }
@@ -631,7 +631,7 @@ impl Engine {
         let len = std::fs::metadata(part)?.len();
         if expected_len.is_some_and(|e| e != len) {
             let _ = self.discard_files(part, &job.dest_key);
-            return Err(Error::InvalidResponse(format!("ukuran akhir {len} byte tidak sesuai")));
+            return Err(Error::InvalidResponse(format!("the final size of {len} bytes does not match")));
         }
 
         if let Some(expected) = &job.expected_sha256 {
@@ -657,7 +657,7 @@ impl Engine {
 fn dest_key(dest: &Path) -> Result<String> {
     dest.to_str()
         .map(str::to_owned)
-        .ok_or_else(|| Error::InvalidRequest("path tujuan harus UTF-8".to_owned()))
+        .ok_or_else(|| Error::InvalidRequest("the destination path must be UTF-8".to_owned()))
 }
 
 /// Backoff eksponensial: base, 2x base, 4x base, ... dibatasi `MAX_BACKOFF`.
@@ -792,7 +792,7 @@ impl SegmentContext {
             206 => {}
             // If-Range tidak cocok (isi berubah) atau server mengabaikan Range.
             200 if self.validator.is_some() => return Err(Error::RemoteChanged),
-            200 => return Err(Error::InvalidResponse("server mengabaikan header Range".to_owned())),
+            200 => return Err(Error::InvalidResponse("the server ignored the Range header".to_owned())),
             429 => {
                 let wait = response
                     .headers()
@@ -812,9 +812,9 @@ impl SegmentContext {
             .get(reqwest::header::CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
             .and_then(parse_content_range)
-            .ok_or_else(|| Error::InvalidResponse("Content-Range pada 206 tidak valid".to_owned()))?;
+            .ok_or_else(|| Error::InvalidResponse("invalid Content-Range in a 206 response".to_owned()))?;
         if range.start != offset || range.end > seg.end {
-            return Err(Error::InvalidResponse("rentang respons tidak sesuai permintaan".to_owned()));
+            return Err(Error::InvalidResponse("the response range does not match the request".to_owned()));
         }
         if range.total.is_some_and(|t| t != self.total) {
             return Err(Error::RemoteChanged);
@@ -836,7 +836,7 @@ impl SegmentContext {
                 Some(Err(e)) => break Err(Error::from_reqwest(e)),
                 Some(Ok(chunk)) => {
                     if received + chunk.len() as u64 > expected {
-                        break Err(Error::InvalidResponse("server mengirim lebih dari rentang yang diminta".to_owned()));
+                        break Err(Error::InvalidResponse("the server sent more than the requested range".to_owned()));
                     }
                     received += chunk.len() as u64;
                     self.progress.add(chunk.len() as u64);
@@ -858,7 +858,7 @@ impl SegmentContext {
         outcome?;
         flushed?;
         if !self.stop.is_cancelled() && received < expected {
-            return Err(Error::Network("body berakhir lebih awal dari Content-Range".to_owned()));
+            return Err(Error::Network("the response ended before its Content-Range".to_owned()));
         }
         Ok(())
     }

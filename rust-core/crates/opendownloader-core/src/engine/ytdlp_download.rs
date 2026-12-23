@@ -202,10 +202,10 @@ async fn run_ytdlp(
 ) -> Result<Option<Run>> {
     let mut child = command
         .spawn()
-        .map_err(|e| Error::Io(std::io::Error::other(format!("yt-dlp tidak bisa dijalankan: {e}"))))?;
+        .map_err(|e| Error::Io(std::io::Error::other(format!("could not run yt-dlp: {e}"))))?;
 
-    let stdout = child.stdout.take().ok_or_else(|| Error::Io(std::io::Error::other("stdout yt-dlp tidak tersedia")))?;
-    let mut stderr = child.stderr.take().ok_or_else(|| Error::Io(std::io::Error::other("stderr yt-dlp tidak tersedia")))?;
+    let stdout = child.stdout.take().ok_or_else(|| Error::Io(std::io::Error::other("yt-dlp stdout is unavailable")))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| Error::Io(std::io::Error::other("yt-dlp stderr is unavailable")))?;
     // Stderr dikuras terus supaya yt-dlp tidak macet saat pipanya penuh; hanya ekornya yang disimpan.
     let stderr_task = tokio::spawn(async move {
         let mut tail: Vec<u8> = Vec::new();
@@ -337,10 +337,10 @@ async fn dump_info(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
-    let mut child = command.spawn().map_err(|e| format!("yt-dlp tidak bisa dijalankan: {e}"))?;
+    let mut child = command.spawn().map_err(|e| format!("could not run yt-dlp: {e}"))?;
     let pid = child.id();
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        return Err("pipa yt-dlp tidak tersedia".to_owned());
+        return Err("yt-dlp pipes are unavailable".to_owned());
     };
     let finished = tokio::time::timeout(LIST_TIMEOUT, async {
         let (mut info, mut errors) = (Vec::new(), Vec::new());
@@ -358,7 +358,7 @@ async fn dump_info(
             if let Some(pid) = pid {
                 signal_group(pid, libc::SIGKILL);
             }
-            Err("waktu habis saat mengambil info video".to_owned())
+            Err("timed out while reading video information".to_owned())
         }
     }
 }
@@ -367,9 +367,9 @@ async fn dump_info(
 /// sekali tanpa cookie, sama seperti unduhan. `ytdlp = None` berarti cari yt-dlp terpasang.
 pub async fn list_video_qualities(url: &str, cookies: Option<&str>, ytdlp: Option<PathBuf>) -> std::result::Result<Vec<FormatOption>, String> {
     if !ytdlp::is_extractor_url(url) {
-        return Err("bukan halaman video yang didukung".to_owned());
+        return Err("not a supported video page".to_owned());
     }
-    let bin = ytdlp.or_else(find_ytdlp).filter(|p| p.is_file()).ok_or_else(|| "yt-dlp diperlukan untuk situs ini (brew install yt-dlp)".to_owned())?;
+    let bin = ytdlp.or_else(find_ytdlp).filter(|p| p.is_file()).ok_or_else(|| "yt-dlp is required for this site (brew install yt-dlp)".to_owned())?;
     let scratch = ScratchDir::create().map_err(|e| e.to_string())?;
     let cookie_file = write_cookie_file(&scratch.0, url, cookies).map_err(|e| e.to_string())?;
     let mut result = dump_info(&bin, url, cookie_file.as_ref().map(|f| f.path()), None).await;
@@ -379,7 +379,7 @@ pub async fn list_video_qualities(url: &str, cookies: Option<&str>, ytdlp: Optio
     }
     let list = ytdlp::parse_qualities(&result?);
     if list.is_empty() {
-        return Err("tidak ada pilihan kualitas untuk halaman ini".to_owned());
+        return Err("no quality options for this page".to_owned());
     }
     Ok(list)
 }
@@ -572,9 +572,9 @@ impl Engine {
         // Dicek sebelum proses apa pun jalan, dengan pesan yang memberi tahu cara memperbaikinya.
         let ytdlp_bin = self
             .usable_ytdlp()
-            .ok_or_else(|| Error::Unsupported("yt-dlp diperlukan untuk situs ini (brew install yt-dlp)".to_owned()))?;
+            .ok_or_else(|| Error::Unsupported("yt-dlp is required for this site (brew install yt-dlp)".to_owned()))?;
         let ffmpeg = self.usable_ffmpeg()
-            .ok_or_else(|| Error::Unsupported("ffmpeg diperlukan untuk menggabungkan video dan audio (brew install ffmpeg)".to_owned()))?;
+            .ok_or_else(|| Error::Unsupported("ffmpeg is required to merge video and audio (brew install ffmpeg)".to_owned()))?;
         let ffmpeg_dir = ffmpeg.parent().map(Path::to_path_buf).unwrap_or_default();
         let deno = find_executable("deno", &search_dirs());
 
@@ -625,7 +625,7 @@ impl Engine {
                 continue;
             }
             let message = match &rejected_with_cookies {
-                Some(first) => format!("{first} (diulang tanpa cookie: {summary})"),
+                Some(first) => format!("{first} (retried without cookies: {summary})"),
                 None => summary,
             };
             return Err(Error::Extractor(message));
@@ -635,7 +635,7 @@ impl Engine {
         let produced = reported_path
             .filter(|p| p.is_file())
             .or_else(|| find_result(&work))
-            .ok_or_else(|| Error::InvalidResponse("yt-dlp selesai tanpa menghasilkan berkas".to_owned()))?;
+            .ok_or_else(|| Error::InvalidResponse("yt-dlp finished without producing a file".to_owned()))?;
 
         // Ekstensi hasil mengikuti yt-dlp (mis. audio SoundCloud menjadi .m4a); tujuan menyesuaikan.
         let produced_ext = produced.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_owned();

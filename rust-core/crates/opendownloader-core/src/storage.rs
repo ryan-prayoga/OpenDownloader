@@ -67,11 +67,11 @@ CREATE TABLE host_limits (
 
 fn to_sql_int(value: u64, what: &str) -> Result<i64> {
     i64::try_from(value)
-        .map_err(|_| Error::InvalidRequest(format!("{what} {value} tidak muat di integer SQLite")))
+        .map_err(|_| Error::InvalidRequest(format!("{what} {value} does not fit in an SQLite integer")))
 }
 
 fn from_sql_int(value: i64, what: &str) -> Result<u64> {
-    u64::try_from(value).map_err(|_| Error::Storage(format!("{what} negatif di database: {value}")))
+    u64::try_from(value).map_err(|_| Error::Storage(format!("negative {what} in the database: {value}")))
 }
 
 impl Store {
@@ -93,7 +93,7 @@ impl Store {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(Error::Storage(format!(
-                "skema database v{version} lebih baru dari yang dikenal (v{SCHEMA_VERSION})"
+                "the database (v{version}) was made by a newer version of OpenDownloader (this one knows v{SCHEMA_VERSION})"
             )));
         }
         if version < SCHEMA_VERSION {
@@ -130,14 +130,14 @@ impl Store {
                 other => Err(other),
             })?;
         row.map(|(limit, ceiling)| {
-            Ok((from_sql_int(limit, "batas koneksi")? as usize, from_sql_int(ceiling, "tingkat koneksi")? as usize))
+            Ok((from_sql_int(limit, "connection limit")? as usize, from_sql_int(ceiling, "connection level")? as usize))
         })
         .transpose()
     }
 
     /// Simpan batas koneksi `host`, sekaligus membuang catatan yang lebih tua dari `max_age_secs`.
     pub fn save_host_limit(&self, host: &str, limit: usize, ceiling: usize, now: i64, max_age_secs: i64) -> Result<()> {
-        let (limit, ceiling) = (to_sql_int(limit as u64, "batas koneksi")?, to_sql_int(ceiling as u64, "tingkat koneksi")?);
+        let (limit, ceiling) = (to_sql_int(limit as u64, "connection limit")?, to_sql_int(ceiling as u64, "connection level")?);
         let conn = self.lock();
         conn.execute("DELETE FROM host_limits WHERE updated_at < ?1", [now.saturating_sub(max_age_secs)])?;
         conn.execute(
@@ -158,16 +158,16 @@ impl Store {
         validator: Option<&str>,
         segments: &[SegmentRange],
     ) -> Result<DownloadRecord> {
-        let total_sql = to_sql_int(total, "ukuran total")?;
+        let total_sql = to_sql_int(total, "total size")?;
         let mut rows = Vec::with_capacity(segments.len());
         for s in segments {
             if s.end >= total || s.start > s.end {
                 return Err(Error::InvalidRequest(format!(
-                    "segmen {} tidak valid: {}-{} untuk total {total}",
+                    "invalid segment {}: {}-{} of total {total}",
                     s.index, s.start, s.end
                 )));
             }
-            rows.push((i64::from(s.index), to_sql_int(s.start, "awal segmen")?, to_sql_int(s.end, "akhir segmen")?));
+            rows.push((i64::from(s.index), to_sql_int(s.start, "segment start")?, to_sql_int(s.end, "segment end")?));
         }
 
         let mut conn = self.lock();
@@ -228,13 +228,13 @@ impl Store {
         for (idx, start, end, done) in raw {
             let range = SegmentRange {
                 index: u32::try_from(idx)
-                    .map_err(|_| Error::Storage(format!("indeks segmen tidak valid: {idx}")))?,
-                start: from_sql_int(start, "awal segmen")?,
-                end: from_sql_int(end, "akhir segmen")?,
+                    .map_err(|_| Error::Storage(format!("invalid segment index: {idx}")))?,
+                start: from_sql_int(start, "segment start")?,
+                end: from_sql_int(end, "segment end")?,
             };
-            let done = from_sql_int(done, "progres segmen")?;
+            let done = from_sql_int(done, "segment progress")?;
             if range.start > range.end || range.end >= total || done > range.len() {
-                return Err(Error::Storage(format!("segmen {idx} rusak di database")));
+                return Err(Error::Storage(format!("segment {idx} is damaged in the database")));
             }
             segments.push(SegmentState { range, done });
         }
@@ -258,15 +258,15 @@ impl Store {
                 )
                 .optional()?;
             let Some((start, end)) = bounds else {
-                return Err(Error::InvalidRequest(format!("segmen {idx} tidak ada untuk unduhan {id}")));
+                return Err(Error::InvalidRequest(format!("segment {idx} does not exist for download {id}")));
             };
-            let len = from_sql_int(end, "akhir segmen")?
-                .checked_sub(from_sql_int(start, "awal segmen")?)
+            let len = from_sql_int(end, "segment end")?
+                .checked_sub(from_sql_int(start, "segment start")?)
                 .and_then(|d| d.checked_add(1))
-                .ok_or_else(|| Error::Storage(format!("segmen {idx} rusak di database")))?;
+                .ok_or_else(|| Error::Storage(format!("segment {idx} is damaged in the database")))?;
             if done > len {
                 return Err(Error::InvalidRequest(format!(
-                    "progres {done} melebihi panjang segmen {idx} ({len})"
+                    "progress {done} exceeds the length of segment {idx} ({len})"
                 )));
             }
             tx.execute(

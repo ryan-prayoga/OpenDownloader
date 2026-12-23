@@ -35,7 +35,7 @@ impl Engine {
                 _ = cancel.cancelled() => return Ok(Some(Outcome::Stopped)),
                 media = browser.resolve(job.request.url.clone()) => media,
             };
-            let media = media.ok_or_else(|| Error::Unsupported("tidak ada video pada bagian halaman yang dituju".to_owned()))?;
+            let media = media.ok_or_else(|| Error::Unsupported("no video in the linked part of the page".to_owned()))?;
             return self.download_browser_media(job, media, progress, cancel).await.map(Some);
         }
         let extraction = if known || self.can_fallback_to_ytdlp() {
@@ -66,7 +66,7 @@ impl Engine {
                 return self.download_browser_media(job, media, progress, cancel).await.map(Some);
             }
             if let Error::Extractor(message) = error {
-                return Err(Error::Extractor(format!("{message}; browser tidak menemukan sumber video")));
+                return Err(Error::Extractor(format!("{message}; the browser found no video source")));
             }
         }
         match error {
@@ -78,9 +78,9 @@ impl Engine {
     async fn download_browser_media(
         &self, mut job: HlsJob, media: BrowserMedia, progress: Arc<Progress>, cancel: CancellationToken,
     ) -> Result<Outcome> {
-        let source = url::Url::parse(&media.url).map_err(|_| Error::InvalidResponse("URL media tidak valid".to_owned()))?;
+        let source = url::Url::parse(&media.url).map_err(|_| Error::InvalidResponse("invalid media URL".to_owned()))?;
         if !matches!(source.scheme(), "http" | "https") {
-            return Err(Error::InvalidResponse("skema URL media tidak didukung".to_owned()));
+            return Err(Error::InvalidResponse("unsupported media URL scheme".to_owned()));
         }
         if let Some((provider, id)) = crate::ytdlp::embed_player_id(&source) {
             let work = parts_dir(&job.request.dest).join(format!("{provider}-{id}"));
@@ -159,7 +159,7 @@ fn has_page_anchor(url: &str) -> bool {
 fn media_extension(content_type: &str, path: &str) -> Result<&'static str> {
     let mime = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     if !mime.is_empty() && !mime.starts_with("video/") && !matches!(mime.as_str(), "application/octet-stream" | "binary/octet-stream") {
-        return Err(Error::InvalidResponse("sumber browser tidak menyajikan video yang didukung".to_owned()));
+        return Err(Error::InvalidResponse("the source found by the browser is not a supported video".to_owned()));
     }
     let suffix = path.rsplit('/').next().and_then(|name| name.rsplit_once('.')).map(|(_, ext)| ext.to_ascii_lowercase());
     let extension = match mime.as_str() {
@@ -174,7 +174,7 @@ fn media_extension(content_type: &str, path: &str) -> Result<&'static str> {
             Some("mov") => "mov",
             Some("mkv") => "mkv",
             Some("ogv") => "ogv",
-            _ => return Err(Error::InvalidResponse("sumber browser tidak menyajikan video yang didukung".to_owned())),
+            _ => return Err(Error::InvalidResponse("the source found by the browser is not a supported video".to_owned())),
         },
     };
     Ok(extension)

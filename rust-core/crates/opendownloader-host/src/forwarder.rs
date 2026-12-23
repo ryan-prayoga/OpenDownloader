@@ -85,7 +85,7 @@ impl<L: Launcher> Forwarder<L> {
     /// Aplikasi belum mendengarkan: buka sekali, lalu coba sambung sampai batas waktu.
     fn launch_and_retry(&self, request: &Request) -> Response {
         if let Err(e) = self.launcher.launch() {
-            return Response::error(code::APP_UNAVAILABLE, format!("tidak bisa membuka OpenDownloader: {e}"));
+            return Response::error(code::APP_UNAVAILABLE, format!("could not open OpenDownloader: {e}"));
         }
         let deadline = Instant::now() + self.timeouts.launch;
         loop {
@@ -95,7 +95,7 @@ impl<L: Launcher> Forwarder<L> {
                 Err(ClientError::Connect(_)) => {
                     return Response::error(
                         code::APP_UNAVAILABLE,
-                        format!("OpenDownloader tidak merespons dalam {} detik", self.timeouts.launch.as_secs().max(1)),
+                        format!("OpenDownloader did not respond within {} seconds", self.timeouts.launch.as_secs().max(1)),
                     )
                 }
                 Err(other) => return Response::error(code::APP_UNAVAILABLE, other.to_string()),
@@ -117,7 +117,7 @@ impl Launcher for OpenCommandLauncher {
             None => command.args(["-b", "dev.opendownloader.app"]),
         };
         let status = command.status()?;
-        if status.success() { Ok(()) } else { Err(io::Error::other(format!("open berakhir dengan {status}"))) }
+        if status.success() { Ok(()) } else { Err(io::Error::other(format!("open exited with {status}"))) }
     }
 }
 

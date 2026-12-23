@@ -39,16 +39,16 @@ pub const MAX_SEGMENTS: usize = 100_000;
 
 /// Parse MPD; URL relatif diselesaikan terhadap `base`. `max_height` membatasi rendisi video.
 pub fn parse(base: &Url, body: &[u8], max_height: Option<u64>) -> Result<DashPlan> {
-    let text = std::str::from_utf8(body).map_err(|_| invalid("bukan teks UTF-8"))?;
-    let mpd = dash_mpd_core::parse(text).map_err(|_| invalid("bukan MPD yang valid"))?;
+    let text = std::str::from_utf8(body).map_err(|_| invalid("not UTF-8 text"))?;
+    let mpd = dash_mpd_core::parse(text).map_err(|_| invalid("not a valid MPD"))?;
 
     if mpd.mpdtype.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("dynamic")) {
-        return Err(Error::Unsupported("stream live (MPD dinamis)".to_owned()));
+        return Err(Error::Unsupported("live streams (dynamic MPD)".to_owned()));
     }
     let period = match mpd.periods.as_slice() {
-        [] => return Err(invalid("tidak ada Period")),
+        [] => return Err(invalid("no Period")),
         [only] => only,
-        _ => return Err(Error::Unsupported("lebih dari satu Period".to_owned())),
+        _ => return Err(Error::Unsupported("more than one Period".to_owned())),
     };
     let total = period.duration.or(mpd.mediaPresentationDuration).map(|d| d.as_secs_f64());
 
@@ -82,17 +82,17 @@ pub fn parse(base: &Url, body: &[u8], max_height: Option<u64>) -> Result<DashPla
         }
     }
     if tracks.is_empty() {
-        return Err(invalid("tidak ada track video atau audio"));
+        return Err(invalid("no video or audio track"));
     }
     Ok(DashPlan { tracks, duration: total })
 }
 
 fn invalid(what: &str) -> Error {
-    Error::InvalidResponse(format!("MPD DASH: {what}"))
+    Error::InvalidResponse(format!("DASH manifest: {what}"))
 }
 
 fn join(base: &Url, reference: &str) -> Result<Url> {
-    base.join(reference.trim()).map_err(|_| invalid("URL tidak valid"))
+    base.join(reference.trim()).map_err(|_| invalid("invalid URL"))
 }
 
 /// Rendisi dengan bandwidth tertinggi (yang pertama kalau seri).
@@ -156,10 +156,10 @@ impl<'a> Candidate<'a> {
 
     fn build(&self, kind: TrackKind, root: &Url, total: Option<f64>) -> Result<DashTrack> {
         if self.is_protected() {
-            return Err(Error::Unsupported("terproteksi (ContentProtection/DRM)".to_owned()));
+            return Err(Error::Unsupported("protected video (ContentProtection/DRM)".to_owned()));
         }
         if self.mime().is_some_and(|m| m.to_ascii_lowercase().contains("webm")) {
-            return Err(Error::Unsupported("segmen WebM (hanya MP4/fMP4 yang didukung)".to_owned()));
+            return Err(Error::Unsupported("WebM segments (only MP4/fMP4 is supported)".to_owned()));
         }
 
         let mut url = root.clone();
@@ -188,10 +188,10 @@ impl<'a> Candidate<'a> {
         } else if rep_has_base || (has_segment_base && any_base) {
             (None, vec![url])
         } else {
-            return Err(invalid("representasi tanpa informasi segmen"));
+            return Err(invalid("representation has no segment information"));
         };
         if segments.is_empty() || segments.len() > MAX_SEGMENTS {
-            return Err(invalid("jumlah segmen tidak masuk akal"));
+            return Err(invalid("unreasonable number of segments"));
         }
         Ok(DashTrack { kind, bandwidth: self.bandwidth(), height: self.height(), init, segments })
     }
@@ -204,7 +204,7 @@ impl<'a> Candidate<'a> {
     ) -> Result<(Option<Url>, Vec<Url>)> {
         let id = self.rep.id.as_deref().unwrap_or_default();
         let bandwidth = self.bandwidth();
-        let media = t.media.as_deref().ok_or_else(|| invalid("SegmentTemplate tanpa atribut media"))?;
+        let media = t.media.as_deref().ok_or_else(|| invalid("SegmentTemplate has no media attribute"))?;
         let init = t
             .initialization
             .as_deref()
@@ -222,7 +222,7 @@ impl<'a> Candidate<'a> {
             let (mut time, mut number) = (0u64, start_number);
             for s in &timeline.segments {
                 if s.d == 0 {
-                    return Err(invalid("segmen dengan durasi 0"));
+                    return Err(invalid("segment with a duration of 0"));
                 }
                 if let Some(at) = s.t {
                     time = at;
@@ -233,13 +233,13 @@ impl<'a> Candidate<'a> {
                 let repeats = match s.r.unwrap_or(0) {
                     r if r >= 0 => r as u64 + 1,
                     _ => {
-                        let end = total_ticks.ok_or_else(|| invalid("pengulangan tanpa akhir butuh durasi total"))?;
+                        let end = total_ticks.ok_or_else(|| invalid("open-ended repeat needs a total duration"))?;
                         let remaining = (end - time as f64).max(0.0);
                         ((remaining / s.d as f64).ceil() as u64).max(1)
                     }
                 };
                 if slots.len() as u64 + repeats > MAX_SEGMENTS as u64 {
-                    return Err(invalid("jumlah segmen tidak masuk akal"));
+                    return Err(invalid("unreasonable number of segments"));
                 }
                 for _ in 0..repeats {
                     slots.push((time, number));
@@ -248,11 +248,11 @@ impl<'a> Candidate<'a> {
                 }
             }
         } else {
-            let duration = t.duration.filter(|d| *d > 0.0).ok_or_else(|| invalid("SegmentTemplate tanpa durasi segmen"))?;
-            let end = total_ticks.ok_or_else(|| invalid("SegmentTemplate berdurasi tetap butuh durasi total"))?;
+            let duration = t.duration.filter(|d| *d > 0.0).ok_or_else(|| invalid("SegmentTemplate has no segment duration"))?;
+            let end = total_ticks.ok_or_else(|| invalid("SegmentTemplate with a fixed duration needs a total duration"))?;
             let count = (end / duration).ceil();
             if !count.is_finite() || count < 1.0 || count > MAX_SEGMENTS as f64 {
-                return Err(invalid("jumlah segmen tidak masuk akal"));
+                return Err(invalid("unreasonable number of segments"));
             }
             for i in 0..count as u64 {
                 slots.push(((i as f64 * duration) as u64, start_number + i));
@@ -272,19 +272,19 @@ impl<'a> Candidate<'a> {
 
 fn from_list(list: &dash_mpd_core::SegmentList, url: &Url) -> Result<(Option<Url>, Vec<Url>)> {
     let init = match &list.Initialization {
-        Some(i) if i.range.is_some() => return Err(Error::Unsupported("Initialization dengan rentang byte".to_owned())),
+        Some(i) if i.range.is_some() => return Err(Error::Unsupported("Initialization with a byte range".to_owned())),
         Some(i) => i.sourceURL.as_deref().map(|u| join(url, u)).transpose()?,
         None => None,
     };
     let mut segments = Vec::with_capacity(list.segment_urls.len().min(MAX_SEGMENTS));
     for entry in &list.segment_urls {
         if entry.mediaRange.is_some() {
-            return Err(Error::Unsupported("segmen dengan rentang byte (mediaRange)".to_owned()));
+            return Err(Error::Unsupported("segments with a byte range (mediaRange)".to_owned()));
         }
-        let media = entry.media.as_deref().ok_or_else(|| invalid("SegmentURL tanpa media"))?;
+        let media = entry.media.as_deref().ok_or_else(|| invalid("SegmentURL has no media"))?;
         segments.push(join(url, media)?);
         if segments.len() > MAX_SEGMENTS {
-            return Err(invalid("jumlah segmen tidak masuk akal"));
+            return Err(invalid("unreasonable number of segments"));
         }
     }
     Ok((init, segments))
@@ -309,21 +309,21 @@ fn expand(template: &str, id: &str, bandwidth: u64, number: Option<u64>, time: O
                     .strip_prefix('0')
                     .and_then(|f| f.strip_suffix('d'))
                     .filter(|d| !d.is_empty() && d.len() <= 2 && d.bytes().all(|b| b.is_ascii_digit()))
-                    .ok_or_else(|| invalid("format placeholder tidak didukung"))?;
+                    .ok_or_else(|| invalid("unsupported placeholder format"))?;
                 (name, digits.parse().unwrap_or(0))
             }
         };
         let value = match name {
             "RepresentationID" => id.to_owned(),
             "Bandwidth" => format!("{bandwidth:0width$}"),
-            "Number" => format!("{:0width$}", number.ok_or_else(|| invalid("$Number$ tidak berlaku di sini"))?),
-            "Time" => format!("{:0width$}", time.ok_or_else(|| invalid("$Time$ tidak berlaku di sini"))?),
-            _ => return Err(invalid("placeholder template tidak dikenal")),
+            "Number" => format!("{:0width$}", number.ok_or_else(|| invalid("$Number$ is not allowed here"))?),
+            "Time" => format!("{:0width$}", time.ok_or_else(|| invalid("$Time$ is not allowed here"))?),
+            _ => return Err(invalid("unknown template placeholder")),
         };
         out.push_str(&value);
     }
     if !template.matches('$').count().is_multiple_of(2) {
-        return Err(invalid("tanda $ pada template tidak berpasangan"));
+        return Err(invalid("unpaired $ in template"));
     }
     Ok(out)
 }

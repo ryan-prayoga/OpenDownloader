@@ -26,9 +26,9 @@ impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FrameError::Io(e) => write!(f, "I/O error: {e}"),
-            FrameError::Truncated => write!(f, "stream berhenti di tengah frame"),
+            FrameError::Truncated => write!(f, "the stream ended in the middle of a frame"),
             FrameError::TooLarge { declared, max } => {
-                write!(f, "frame {declared} byte melebihi batas {max} byte")
+                write!(f, "a frame of {declared} bytes exceeds the limit of {max} bytes")
             }
         }
     }

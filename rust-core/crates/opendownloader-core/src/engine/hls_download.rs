@@ -103,7 +103,7 @@ pub(super) struct Fetched {
 /// Satu GET utuh. Sebagian CDN membalas 206 walau `Range` tidak diminta, dan isinya bisa seluruh
 /// berkas atau hanya potongan awal; potongan diteruskan dengan `Range` sampai ukurannya lengkap.
 async fn fetch_whole(client: &reqwest::Client, url: &Url, headers: &RequestHeaders, max_bytes: usize) -> Result<Fetched> {
-    let invalid = |what: &str| Error::InvalidResponse(format!("respons HLS: {what}"));
+    let invalid = |what: &str| Error::InvalidResponse(format!("HLS response: {what}"));
     let mut body = Vec::new();
     let mut expected_total = None;
     for _ in 0..MAX_PARTS_PER_RESPONSE {
@@ -125,10 +125,10 @@ async fn fetch_whole(client: &reqwest::Client, url: &Url, headers: &RequestHeade
                     .get(CONTENT_RANGE)
                     .and_then(|v| v.to_str().ok())
                     .and_then(parse_content_range)
-                    .ok_or_else(|| invalid("Content-Range pada 206 tidak valid"))?;
-                let total = range.total.ok_or_else(|| invalid("206 tanpa ukuran penuh"))?;
+                    .ok_or_else(|| invalid("invalid Content-Range in a 206 response"))?;
+                let total = range.total.ok_or_else(|| invalid("206 response without a full size"))?;
                 if range.start != offset || expected_total.is_some_and(|t| t != total) {
-                    return Err(invalid("potongan 206 tidak menyambung"));
+                    return Err(invalid("206 parts do not line up"));
                 }
                 expected_total = Some(total);
                 Some((range.end - range.start + 1, total))
@@ -141,14 +141,14 @@ async fn fetch_whole(client: &reqwest::Client, url: &Url, headers: &RequestHeade
         while let Some(chunk) = stream.next().await {
             body.extend_from_slice(&chunk.map_err(Error::from_reqwest)?);
             if body.len() > max_bytes {
-                return Err(invalid("melebihi batas ukuran"));
+                return Err(invalid("exceeds the size limit"));
             }
         }
         match part {
             None => return Ok(Fetched { final_url, body }),
             Some((len, total)) => {
                 if (body.len() - before) as u64 != len {
-                    return Err(invalid("isi 206 tidak sepanjang Content-Range"));
+                    return Err(invalid("206 body does not match its Content-Range"));
                 }
                 if body.len() as u64 == total {
                     return Ok(Fetched { final_url, body });
@@ -156,7 +156,7 @@ async fn fetch_whole(client: &reqwest::Client, url: &Url, headers: &RequestHeade
             }
         }
     }
-    Err(invalid("terlalu banyak potongan 206"))
+    Err(invalid("too many 206 parts"))
 }
 
 /// GET dengan retry untuk kegagalan sementara. `Ok(None)` = dibatalkan.
@@ -310,7 +310,7 @@ pub(super) fn sniff_container(first_segment: &Path) -> Result<Container> {
     if head.len() >= 8 && matches!(&head[4..8], b"ftyp" | b"styp" | b"moof" | b"moov" | b"sidx") {
         return Ok(Container::Fmp4);
     }
-    Err(Error::InvalidResponse("format segmen HLS tidak dikenali (bukan TS maupun fMP4)".to_owned()))
+    Err(Error::InvalidResponse("unknown HLS segment format (neither TS nor fMP4)".to_owned()))
 }
 
 /// Gabungkan berkas berurutan ke `out`, lalu fsync. Mengembalikan jumlah byte.
@@ -339,7 +339,7 @@ impl Engine {
         progress.set_downloaded(0);
         progress.clear_segments();
 
-        let start = Url::parse(&request.url).map_err(|_| Error::InvalidRequest("URL playlist tidak valid".to_owned()))?;
+        let start = Url::parse(&request.url).map_err(|_| Error::InvalidRequest("invalid playlist URL".to_owned()))?;
         let Some((media_url, plan)) = self.resolve_media_plan(&start, &headers, self.max_height_for(&request), &cancel).await? else {
             return Ok(Outcome::Stopped);
         };
@@ -364,7 +364,7 @@ impl Engine {
                 .body
                 .as_slice()
                 .try_into()
-                .map_err(|_| Error::InvalidResponse("kunci AES-128 harus 16 byte".to_owned()))?;
+                .map_err(|_| Error::InvalidResponse("an AES-128 key must be 16 bytes".to_owned()))?;
             keys.insert(key.url.clone(), bytes);
         }
 
@@ -471,7 +471,7 @@ impl Engine {
         if cancel.is_cancelled() {
             Ok(false)
         } else {
-            Err(Error::Network("unduhan berhenti sebelum lengkap".to_owned()))
+            Err(Error::Network("the download stopped before it was complete".to_owned()))
         }
     }
 
@@ -491,14 +491,14 @@ impl Engine {
             Parsed::Media(plan) => Ok(Some((first.final_url, plan))),
             Parsed::Master(variants) => {
                 let chosen = hls::pick_variant(&variants, max_height)
-                    .ok_or_else(|| Error::InvalidResponse("master playlist tanpa rendisi".to_owned()))?;
+                    .ok_or_else(|| Error::InvalidResponse("master playlist has no renditions".to_owned()))?;
                 if chosen.needs_separate_audio {
-                    return Err(Error::Unsupported("audio terpisah (EXT-X-MEDIA dengan URI); rendisi ini tidak bisa digabung".to_owned()));
+                    return Err(Error::Unsupported("separate audio (EXT-X-MEDIA with a URI); this rendition cannot be merged".to_owned()));
                 }
                 let Some(second) = fetch(chosen.url.clone()).await? else { return Ok(None) };
                 match hls::parse(&second.final_url, &second.body)? {
                     Parsed::Media(plan) => Ok(Some((second.final_url, plan))),
-                    Parsed::Master(_) => Err(Error::InvalidResponse("playlist rendisi ternyata master playlist lagi".to_owned())),
+                    Parsed::Master(_) => Err(Error::InvalidResponse("the rendition playlist is another master playlist".to_owned())),
                 }
             }
         }
@@ -609,7 +609,7 @@ impl Engine {
             status = child.wait() => status,
             _ = cancel.cancelled() => {
                 let _ = child.kill().await;
-                return Err(Error::Network("dibatalkan saat merakit MP4".to_owned()));
+                return Err(Error::Network("cancelled while assembling the MP4".to_owned()));
             }
         };
         Ok(status.is_ok_and(|s| s.success()) && std::fs::metadata(output).is_ok_and(|m| m.len() > 0))

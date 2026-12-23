@@ -227,11 +227,11 @@ impl DownloadEngine {
     ) -> Result<Arc<Self>, EngineError> {
         if settings.max_segments == 0 || settings.max_segments > MAX_SEGMENTS_LIMIT {
             return Err(EngineError::InvalidRequest(format!(
-                "max_segments harus 1 sampai {MAX_SEGMENTS_LIMIT}"
+                "max_segments must be 1 to {MAX_SEGMENTS_LIMIT}"
             )));
         }
         if settings.min_segment_size_bytes == 0 {
-            return Err(EngineError::InvalidRequest("min_segment_size_bytes harus lebih dari 0".to_owned()));
+            return Err(EngineError::InvalidRequest("min_segment_size_bytes must be greater than 0".to_owned()));
         }
 
         let store = Arc::new(Store::open(Path::new(&db_path))?);
@@ -247,7 +247,7 @@ impl DownloadEngine {
             .thread_name("opendownloader")
             .enable_all()
             .build()
-            .map_err(|e| EngineError::Internal(format!("runtime gagal dibuat: {e}")))?;
+            .map_err(|e| EngineError::Internal(format!("could not create the runtime: {e}")))?;
         let manager = Manager::new(engine, runtime.handle().clone());
 
         Ok(Arc::new(DownloadEngine { manager, ipc: std::sync::Mutex::new(None), runtime: Some(runtime) }))
@@ -256,7 +256,7 @@ impl DownloadEngine {
     pub fn add_download(&self, spec: DownloadSpec) -> Result<u64, EngineError> {
         let dest = PathBuf::from(&spec.dest_path);
         if !dest.is_absolute() {
-            return Err(EngineError::InvalidRequest("dest_path harus path absolut".to_owned()));
+            return Err(EngineError::InvalidRequest("dest_path must be an absolute path".to_owned()));
         }
         let request = DownloadRequest {
             url: spec.url,
@@ -304,10 +304,10 @@ impl DownloadEngine {
         let runtime = self
             .runtime
             .as_ref()
-            .ok_or_else(|| EngineError::Internal("engine sudah dimatikan".to_owned()))?;
+            .ok_or_else(|| EngineError::Internal("the engine has shut down".to_owned()))?;
         let mut slot = self.ipc.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_some() {
-            return Err(EngineError::InvalidState("IPC sudah berjalan".to_owned()));
+            return Err(EngineError::InvalidState("IPC is already running".to_owned()));
         }
         let server = runtime.block_on(IpcServer::start(
             Path::new(&socket_path),

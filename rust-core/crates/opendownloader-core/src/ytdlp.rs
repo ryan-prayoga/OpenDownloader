@@ -443,7 +443,7 @@ pub fn error_summary(stderr: &str) -> String {
         .rev()
         .find(|l| l.trim_start().starts_with("ERROR:"))
         .or_else(|| stderr.lines().rev().find(|l| !l.trim().is_empty()))
-        .unwrap_or("tanpa pesan");
+        .unwrap_or("no message");
     let cleaned = redact_urls(line.trim().trim_start_matches("ERROR:").trim());
     cleaned.chars().take(300).collect()
 }
@@ -585,7 +585,7 @@ mod tests {
         assert_eq!(summary, "[generic] Unsupported URL: <url>");
         assert!(!summary.contains("SECRET"));
         assert_eq!(error_summary("only this line\n"), "only this line");
-        assert_eq!(error_summary(""), "tanpa pesan");
+        assert_eq!(error_summary(""), "no message");
     }
 
     #[test]

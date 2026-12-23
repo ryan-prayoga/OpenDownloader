@@ -26,9 +26,9 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ClientError::Connect(e) => write!(f, "tidak bisa tersambung ke aplikasi: {e}"),
+            ClientError::Connect(e) => write!(f, "could not connect to the app: {e}"),
             ClientError::Frame(e) => write!(f, "{e}"),
-            ClientError::Protocol(m) => write!(f, "protokol: {m}"),
+            ClientError::Protocol(m) => write!(f, "protocol: {m}"),
         }
     }
 }
@@ -45,7 +45,7 @@ pub fn validate_socket_path(path: &Path) -> Result<(), String> {
     use std::os::unix::ffi::OsStrExt;
     let len = path.as_os_str().as_bytes().len();
     if len > MAX_SOCKET_PATH_BYTES {
-        return Err(format!("path soket {len} byte melebihi batas {MAX_SOCKET_PATH_BYTES} byte"));
+        return Err(format!("the socket path of {len} bytes exceeds the limit of {MAX_SOCKET_PATH_BYTES} bytes"));
     }
     Ok(())
 }
@@ -62,8 +62,8 @@ pub fn request(socket: &Path, request: &Request, timeout: Duration) -> Result<Re
     write_frame(&mut stream, &request.encode()).map_err(ClientError::Frame)?;
     let frame = read_frame(&mut stream, MAX_REPLY_BYTES)
         .map_err(ClientError::Frame)?
-        .ok_or_else(|| ClientError::Protocol("aplikasi menutup koneksi tanpa membalas".to_owned()))?;
-    Response::from_json(&frame).map_err(|e| ClientError::Protocol(format!("balasan bukan JSON valid: {e}")))
+        .ok_or_else(|| ClientError::Protocol("the app closed the connection without replying".to_owned()))?;
+    Response::from_json(&frame).map_err(|e| ClientError::Protocol(format!("the reply is not valid JSON: {e}")))
 }
 
 #[cfg(test)]

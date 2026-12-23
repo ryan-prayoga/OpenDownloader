@@ -24,7 +24,7 @@ pub enum Reservation {
 /// tidak cukup, dan `Error::InvalidRequest` kalau `len` tidak muat di `off_t`.
 pub fn preallocate(file: &File, len: u64) -> Result<Reservation> {
     let target = i64::try_from(len)
-        .map_err(|_| Error::InvalidRequest(format!("ukuran {len} byte melebihi batas off_t")))?;
+        .map_err(|_| Error::InvalidRequest(format!("a size of {len} bytes exceeds the off_t limit")))?;
     let current = file.metadata()?.len();
     if current >= len {
         return Ok(Reservation::NotNeeded);

@@ -62,23 +62,23 @@ impl IpcServer {
         validate_socket_path(path).map_err(Error::InvalidRequest)?;
         let parent = path
             .parent()
-            .ok_or_else(|| Error::InvalidRequest("path soket tidak punya folder induk".to_owned()))?;
+            .ok_or_else(|| Error::InvalidRequest("the socket path has no parent folder".to_owned()))?;
         std::fs::create_dir_all(parent)?;
         // Jangan pernah mengubah izin folder milik orang lain atau folder bersama seperti /tmp.
         let meta = std::fs::metadata(parent)?;
         // SAFETY: geteuid tidak punya prasyarat dan tidak bisa gagal.
         if std::os::unix::fs::MetadataExt::uid(&meta) != unsafe { libc::geteuid() } {
-            return Err(Error::InvalidRequest("folder soket bukan milik pengguna ini".to_owned()));
+            return Err(Error::InvalidRequest("the socket folder belongs to another user".to_owned()));
         }
         if meta.permissions().mode() & 0o022 != 0 {
-            return Err(Error::InvalidRequest("folder soket bisa ditulis pihak lain".to_owned()));
+            return Err(Error::InvalidRequest("the socket folder is writable by others".to_owned()));
         }
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
 
         match std::fs::symlink_metadata(path) {
             Ok(meta) => {
                 if !meta.file_type().is_socket() {
-                    return Err(Error::InvalidRequest("path soket sudah dipakai berkas lain".to_owned()));
+                    return Err(Error::InvalidRequest("the socket path is taken by another file".to_owned()));
                 }
                 // Ada pendengar hidup = instance lain; kalau tidak, berkas tertinggal dari proses yang mati.
                 if std::os::unix::net::UnixStream::connect(path).is_ok() {
@@ -186,7 +186,7 @@ async fn read_request(stream: &mut UnixStream, max: u32) -> std::result::Result<
 async fn write_reply(stream: &mut UnixStream, response: &Response) -> std::io::Result<()> {
     let body = response.to_json();
     if body.len() > MAX_OUTGOING_BYTES {
-        return Err(std::io::Error::other("balasan terlalu besar"));
+        return Err(std::io::Error::other("response too large"));
     }
     let mut buf = Vec::with_capacity(4 + body.len());
     buf.extend_from_slice(&(body.len() as u32).to_ne_bytes());
@@ -217,7 +217,7 @@ async fn serve(
             Ok(Ok(None)) | Ok(Err(ReadError::Io)) => return,
             Ok(Err(ReadError::TooLarge)) => {
                 // Body belum dibaca sehingga stream tidak bisa disinkronkan ulang: balas lalu tutup.
-                let reply = Response::error(code::FRAME_TOO_LARGE, "permintaan terlalu besar");
+                let reply = Response::error(code::FRAME_TOO_LARGE, "request too large");
                 let _ = write_reply(&mut stream, &reply).await;
                 return;
             }
@@ -259,7 +259,7 @@ async fn respond(frame: &[u8], handler: &Arc<dyn AddHandler>, version: &Arc<str>
                     ..Response::default()
                 },
                 Ok(Err(message)) => Response::error(code::REJECTED, message),
-                Err(_) => Response::error(code::REJECTED, "kegagalan internal saat menambah unduhan"),
+                Err(_) => Response::error(code::REJECTED, "internal failure while adding the download"),
             }
         }
     }

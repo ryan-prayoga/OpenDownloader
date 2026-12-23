@@ -10,7 +10,7 @@ pub fn normalize_sha256(expected: &str) -> Result<String> {
     let value = expected.trim();
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::InvalidRequest(
-            "sha256 harus 64 digit heksadesimal".to_owned(),
+            "sha256 must be 64 hexadecimal digits".to_owned(),
         ));
     }
     Ok(value.to_ascii_lowercase())

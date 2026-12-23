@@ -7,7 +7,7 @@ pub fn decrypt_aes128_cbc(ciphertext: &[u8], key: &[u8; 16], iv: &[u8; 16]) -> R
     use aes::Aes128;
     use cbc::cipher::{block_padding::Pkcs7, BlockModeDecrypt, KeyIvInit};
 
-    let broken = || Error::InvalidResponse("segmen terenkripsi rusak atau kunci salah".to_owned());
+    let broken = || Error::InvalidResponse("encrypted segment is damaged or the key is wrong".to_owned());
     if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Err(broken());
     }

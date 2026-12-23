@@ -60,8 +60,8 @@ pub enum Parsed {
 pub fn parse(base: &Url, body: &[u8]) -> Result<Parsed> {
     use m3u8_rs::{AlternativeMediaType, Playlist};
 
-    let invalid = |what: &str| Error::InvalidResponse(format!("playlist HLS: {what}"));
-    let playlist = m3u8_rs::parse_playlist_res(body).map_err(|_| invalid("bukan playlist yang valid"))?;
+    let invalid = |what: &str| Error::InvalidResponse(format!("HLS playlist: {what}"));
+    let playlist = m3u8_rs::parse_playlist_res(body).map_err(|_| invalid("not a valid playlist"))?;
 
     match playlist {
         Playlist::MasterPlaylist(master) => {
@@ -85,13 +85,13 @@ pub fn parse(base: &Url, body: &[u8]) -> Result<Parsed> {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if variants.is_empty() {
-                return Err(invalid("master playlist tanpa rendisi"));
+                return Err(invalid("master playlist has no renditions"));
             }
             Ok(Parsed::Master(variants))
         }
         Playlist::MediaPlaylist(media) => {
             if !media.end_list {
-                return Err(Error::Unsupported("stream live (tanpa #EXT-X-ENDLIST)".to_owned()));
+                return Err(Error::Unsupported("live streams (no #EXT-X-ENDLIST)".to_owned()));
             }
             let mut current_key: Option<Arc<KeyInfo>> = None;
             let mut init: Option<InitSegment> = None;
@@ -112,12 +112,12 @@ pub fn parse(base: &Url, body: &[u8]) -> Result<Parsed> {
                 }
                 if let Some(map) = &segment.map {
                     if map.byte_range.is_some() {
-                        return Err(Error::Unsupported("#EXT-X-MAP dengan BYTERANGE".to_owned()));
+                        return Err(Error::Unsupported("#EXT-X-MAP with BYTERANGE".to_owned()));
                     }
                     let url = resolve(base, &map.uri)?;
                     match &init {
                         Some(existing) if existing.url != url => {
-                            return Err(Error::Unsupported("beberapa #EXT-X-MAP berbeda".to_owned()));
+                            return Err(Error::Unsupported("several different #EXT-X-MAP tags".to_owned()));
                         }
                         Some(_) => {}
                         None => init = Some(InitSegment { url, key: current_key.clone() }),
@@ -133,7 +133,7 @@ pub fn parse(base: &Url, body: &[u8]) -> Result<Parsed> {
                 });
             }
             if segments.is_empty() {
-                return Err(invalid("tidak ada segmen"));
+                return Err(invalid("no segments"));
             }
             Ok(Parsed::Media(MediaPlan { init, segments, duration }))
         }
@@ -146,7 +146,7 @@ fn is_key_none(tag: &m3u8_rs::ExtTag) -> bool {
 
 fn resolve(base: &Url, reference: &str) -> Result<Url> {
     base.join(reference.trim())
-        .map_err(|_| Error::InvalidResponse("playlist HLS: URI segmen tidak valid".to_owned()))
+        .map_err(|_| Error::InvalidResponse("HLS playlist: invalid segment URI".to_owned()))
 }
 
 /// `None` = tanpa enkripsi (METHOD=NONE).
@@ -156,22 +156,22 @@ fn key_info(base: &Url, key: &m3u8_rs::Key) -> Result<Option<Arc<KeyInfo>>> {
         KeyMethod::None => Ok(None),
         KeyMethod::AES128 => {
             if key.keyformat.as_deref().is_some_and(|f| !f.eq_ignore_ascii_case("identity")) {
-                return Err(Error::Unsupported("enkripsi dengan KEYFORMAT non-identity (DRM)".to_owned()));
+                return Err(Error::Unsupported("encryption with a non-identity KEYFORMAT (DRM)".to_owned()));
             }
             let uri = key
                 .uri
                 .as_deref()
-                .ok_or_else(|| Error::InvalidResponse("playlist HLS: AES-128 tanpa URI kunci".to_owned()))?;
+                .ok_or_else(|| Error::InvalidResponse("HLS playlist: AES-128 without a key URI".to_owned()))?;
             let iv = key.iv.as_deref().map(parse_iv).transpose()?;
             Ok(Some(Arc::new(KeyInfo { url: resolve(base, uri)?, iv })))
         }
-        KeyMethod::SampleAES => Err(Error::Unsupported("enkripsi SAMPLE-AES (DRM)".to_owned())),
-        KeyMethod::Other(name) => Err(Error::Unsupported(format!("enkripsi {name} (SAMPLE-AES/DRM)"))),
+        KeyMethod::SampleAES => Err(Error::Unsupported("SAMPLE-AES encryption (DRM)".to_owned())),
+        KeyMethod::Other(name) => Err(Error::Unsupported(format!("{name} encryption (SAMPLE-AES/DRM)"))),
     }
 }
 
 fn parse_iv(text: &str) -> Result<[u8; 16]> {
-    let invalid = || Error::InvalidResponse("playlist HLS: IV tidak valid".to_owned());
+    let invalid = || Error::InvalidResponse("HLS playlist: invalid IV".to_owned());
     let digits = text.trim().strip_prefix("0x").or_else(|| text.trim().strip_prefix("0X")).ok_or_else(invalid)?;
     if digits.is_empty() || digits.len() > 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid());
@@ -310,7 +310,7 @@ mod tests {
     fn sample_aes_and_other_encryption_are_refused() {
         for method in ["SAMPLE-AES", "SAMPLE-AES-CTR"] {
             let body = format!("#EXTM3U\n#EXT-X-KEY:METHOD={method},URI=\"k\"\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n");
-            assert!(unsupported(&body).contains("SAMPLE-AES") || unsupported(&body).to_lowercase().contains("enkripsi"), "{method}");
+            assert!(unsupported(&body).contains("SAMPLE-AES") || unsupported(&body).to_lowercase().contains("encryption"), "{method}");
         }
     }
 

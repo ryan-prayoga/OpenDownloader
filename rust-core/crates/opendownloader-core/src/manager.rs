@@ -121,7 +121,7 @@ impl Manager {
             t.request.dest == request.dest && !t.lock().state.is_finished()
         });
         if in_use {
-            return Err(Error::InvalidRequest("tujuan sedang dipakai unduhan lain".to_owned()));
+            return Err(Error::InvalidRequest("another download is using this destination".to_owned()));
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -157,7 +157,7 @@ impl Manager {
                 inner.cancel.cancel();
                 Ok(())
             }
-            other => Err(Error::InvalidState(format!("tidak bisa dijeda saat {other:?}"))),
+            other => Err(Error::InvalidState(format!("cannot pause while {other:?}"))),
         }
     }
 
@@ -174,7 +174,7 @@ impl Manager {
                     inner.error = None;
                     inner.speed = SpeedMeter::new();
                 }
-                other => return Err(Error::InvalidState(format!("tidak bisa dilanjutkan saat {other:?}"))),
+                other => return Err(Error::InvalidState(format!("cannot resume while {other:?}"))),
             }
         }
         self.spawn(task);
@@ -199,7 +199,7 @@ impl Manager {
                 inner.error = None;
                 Ok(())
             }
-            TaskState::Completed => Err(Error::InvalidState("unduhan sudah selesai".to_owned())),
+            TaskState::Completed => Err(Error::InvalidState("the download is already complete".to_owned())),
         }
     }
 

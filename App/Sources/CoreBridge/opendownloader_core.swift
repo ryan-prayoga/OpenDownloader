@@ -590,9 +590,9 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 public protocol BrowserMediaResolver: AnyObject, Sendable {
-
+    
     func resolve(pageUrl: String) async  -> BrowserMedia?
-
+    
 }
 open class BrowserMediaResolverImpl: BrowserMediaResolver, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -644,9 +644,9 @@ open class BrowserMediaResolverImpl: BrowserMediaResolver, @unchecked Sendable {
         try! rustCall { uniffi_opendownloader_core_fn_free_browsermediaresolver(handle, $0) }
     }
 
+    
 
-
-
+    
 open func resolve(pageUrl: String)async  -> BrowserMedia?  {
     return
         try!  await uniffiRustCallAsync(
@@ -660,12 +660,12 @@ open func resolve(pageUrl: String)async  -> BrowserMedia?  {
             freeFunc: ffi_opendownloader_core_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionTypeBrowserMedia.lift,
             errorHandler: nil
-
+            
         )
 }
+    
 
-
-
+    
 }
 
 
@@ -820,7 +820,7 @@ public protocol DownloadEngineProtocol: AnyObject, Sendable {
     func cancel(id: UInt64) throws 
     
     func inspectVideo(url: String, page: String, maxHeight: UInt32?, audio: AudioFormat?) async  -> VideoPreview?
-
+    
     func pause(id: UInt64) throws 
     
     func resume(id: UInt64) throws 
@@ -916,7 +916,7 @@ public static func withBrowser(dbPath: String, settings: EngineSettings, browser
     )
 })
 }
-
+    
 
     
 open func addDownload(spec: DownloadSpec)throws  -> UInt64  {
@@ -951,10 +951,10 @@ open func inspectVideo(url: String, page: String, maxHeight: UInt32?, audio: Aud
             freeFunc: ffi_opendownloader_core_rust_future_free_rust_buffer,
             liftFunc: FfiConverterOptionTypeVideoPreview.lift,
             errorHandler: nil
-
+            
         )
 }
-
+    
 open func pause(id: UInt64)throws   {try rustCallWithError(FfiConverterTypeEngineError_lift) {
         uniffiCallStatus in
     uniffi_opendownloader_core_fn_method_downloadengine_pause(
@@ -1285,9 +1285,9 @@ public struct BrowserMedia: Equatable, Hashable {
         self.userAgent = userAgent
     }
 
+    
 
-
-
+    
 }
 
 #if compiler(>=6)
@@ -1301,7 +1301,7 @@ public struct FfiConverterTypeBrowserMedia: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> BrowserMedia {
         return
             try BrowserMedia(
-                url: FfiConverterString.read(from: &buf),
+                url: FfiConverterString.read(from: &buf), 
                 userAgent: FfiConverterString.read(from: &buf)
         )
     }
@@ -1811,9 +1811,9 @@ public struct VideoPreview: Equatable, Hashable {
         self.sizeProfileHeight = sizeProfileHeight
     }
 
+    
 
-
-
+    
 }
 
 #if compiler(>=6)
@@ -1827,9 +1827,9 @@ public struct FfiConverterTypeVideoPreview: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VideoPreview {
         return
             try VideoPreview(
-                duration: FfiConverterOptionDouble.read(from: &buf),
-                bytes: FfiConverterOptionUInt64.read(from: &buf),
-                estimatedSize: FfiConverterBool.read(from: &buf),
+                duration: FfiConverterOptionDouble.read(from: &buf), 
+                bytes: FfiConverterOptionUInt64.read(from: &buf), 
+                estimatedSize: FfiConverterBool.read(from: &buf), 
                 sizeProfileHeight: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
