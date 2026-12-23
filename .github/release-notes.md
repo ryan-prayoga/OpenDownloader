@@ -1,12 +1,10 @@
 ## Highlights
 
-- **Unfinished downloads come back.** Quit or restart, and they return to the list paused, ready to resume. If the app is force quit, a download may go back by about 1 MB per connection. Browser sign-ins are not saved, so a download that needs one may have to be started again from the browser.
-- **Your Mac stays awake while downloading.** The display can still turn off, and closing the lid still puts the Mac to sleep.
-- **Drag a finished file where you want it.** Drag its icon from the download window or the list to a folder in Finder. OpenDownloader keeps track of the new location when the folder is on the same disk.
-- **New look.** The app uses Liquid Glass on macOS 26 and later, with search and sorting in the toolbar, smoother animations, and a redesigned download window that has a Copy Link button.
-- **Fewer interruptions.** Quitting asks first only while something is downloading, and adding several links at once no longer opens a window for each one.
-- **Lower CPU use** while downloads are running, most noticeably with a long history.
-- **Chrome extension 0.10.4** explains why a download could not be sent to the app. Error messages from the app are now in English.
+- **YouTube downloads start sooner.** A download picked from the quality menu reuses the video details the menu already loaded, instead of reading them from YouTube a second time.
+- **No more waiting for the quality list.** Best quality, M4A, and MP3 can be clicked right away while the other qualities load below them.
+- **Clear progress for every stage.** The app shows when it is preparing a download and when it is converting to MP3, instead of "0 bytes" or a bar stuck at 100%.
+- **Sizes that make sense.** MP3 downloads are labeled as source audio while they download, because the converted file has a different size. For video, the total includes both video and audio from the start when the site reports their sizes.
+- **Chrome extension 0.10.5** has the new quality menu. Update it together with the app.
 
 **Downgrading:** if you update from 0.1.7 or older, this version upgrades the download database (as 0.1.8 did). An older version of the app will refuse to open it.
 
