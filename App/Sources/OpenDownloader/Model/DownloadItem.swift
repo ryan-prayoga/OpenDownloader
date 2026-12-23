@@ -5,12 +5,24 @@ import GlassUI
 /// Satu unduhan di UI, dengan snapshot dan host sumber.
 struct DownloadItem: Identifiable, Equatable {
     let sourceHost: String?
-    var snapshot: DownloadSnapshot
+    let snapshot: DownloadSnapshot
+    /// Tautan asalnya; `nil` setelah aplikasi dibuka ulang, karena riwayat tidak menyimpan URL (bisa berisi token).
+    let sourceURL: URL?
+    /// Disimpan, bukan dihitung: keduanya dibaca untuk setiap unduhan pada setiap pembaruan daftar.
+    let title: String
+    let category: DownloadCategory
+
+    init(sourceHost: String?, snapshot: DownloadSnapshot, sourceURL: URL? = nil) {
+        self.sourceHost = sourceHost
+        self.snapshot = snapshot
+        self.sourceURL = sourceURL
+        title = (snapshot.destPath as NSString).lastPathComponent
+        category = .classify(fileName: title)
+    }
 
     var id: UInt64 { snapshot.id }
-    var title: String { destination.lastPathComponent }
-    var category: DownloadCategory { .classify(fileName: title) }
-    var destination: URL { URL(fileURLWithPath: snapshot.destPath) }
+    /// `isDirectory` harus disebut; tanpanya URL memeriksa berkasnya di disk setiap kali dibuat.
+    var destination: URL { URL(fileURLWithPath: snapshot.destPath, isDirectory: false) }
 
     var cardModel: DownloadCardModel {
         DownloadCardModel(

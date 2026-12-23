@@ -52,7 +52,7 @@ struct DeleteConfirmationView: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Delete", role: .destructive) { confirm(options.trashFiles) }
+                Button(options.trashFiles ? "Remove and Move to Trash" : "Remove", role: .destructive) { confirm(options.trashFiles) }
             }
         }
         .controlSize(.large)

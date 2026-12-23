@@ -15,8 +15,8 @@ struct DeletionRequest: Identifiable, Equatable {
     var count: Int { downloadIDs.count + scheduledIDs.count }
 
     var title: String {
-        if let singleName { return "Delete “\(singleName)”?" }
-        return count == 1 ? "Delete this scheduled download?" : "Delete \(count) downloads?"
+        if let singleName { return "Remove “\(singleName)” from the list?" }
+        return count == 1 ? "Remove this scheduled download?" : "Remove \(count) downloads from the list?"
     }
 
     /// Akibat yang tidak bergantung pada pilihan berkas.

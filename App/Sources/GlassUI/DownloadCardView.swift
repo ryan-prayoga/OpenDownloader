@@ -24,7 +24,10 @@ public struct DownloadCardActions {
     }
 }
 
-/// Kartu kaca untuk satu unduhan: ikon, nama, bar progres, kecepatan, keterangan, dan aksi.
+/// Satu unduhan di daftar: ikon, nama, bar progres, keterangan, dan aksi.
+///
+/// Sengaja tanpa kaca. Kaca milik kontrol yang melayang di atas daftar; isinya rata supaya terbaca
+/// dan supaya kaca di atasnya punya sesuatu untuk dibiaskan.
 public struct DownloadCardView: View {
     private let model: DownloadCardModel
     private let actions: DownloadCardActions
@@ -32,7 +35,6 @@ public struct DownloadCardView: View {
     private let isSelecting: Bool
 
     @StateObject private var hover = HoverState()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `isSelecting`: tanda centang di kiri menggantikan tombol aksi, jadi klik di mana pun hanya menandai.
     public init(
@@ -46,79 +48,50 @@ public struct DownloadCardView: View {
     }
 
     public var body: some View {
-        HStack(spacing: isCompleted ? 12 : 16) {
+        HStack(spacing: 12) {
             if isSelecting {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.title2)
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                    .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
+                    .transition(.materialize(scale: 0.6))
             }
 
-            FileTypeIcon(fileName: model.title, size: isCompleted ? 32 : 40)
+            FileTypeIcon(fileName: model.title, size: 40)
 
-            if isCompleted {
-                completedSummary
-                if !isSelecting { actionButtons }
-            } else {
-                VStack(alignment: .leading, spacing: GlassMetrics.grid) {
-                    header
-                    progress
-                    Text(model.detail())
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+            VStack(alignment: .leading, spacing: 5) {
+                header
+                if !isCompleted {
+                    progress.transition(.materialize(scale: 0.98))
                 }
+                Text(isCompleted ? Formatting.bytes(model.downloadedBytes) : model.detail())
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !isSelecting { actionButtons }
-            }
+            if !isSelecting { actionButtons.transition(.materialize(scale: 0.8, anchor: .trailing)) }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, isCompleted ? 10 : 16)
-        .glassSurface(in: shape, interactive: false)
-        .overlay {
-            if isSelected {
-                shape.fill(Color.accentColor.opacity(0.12)).allowsHitTesting(false)
-                shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
-            }
-        }
-        .scaleEffect(hover.isHovering && !reduceMotion ? 1.008 : 1)
-        .shadow(color: .black.opacity(hover.isHovering ? 0.14 : 0), radius: 14, y: 6)
-        .animation(GlassMotion.spring, value: hover.isHovering)
+        .listRow(isSelected: isSelected, isHovering: hover.isHovering, separatorInset: isSelecting ? 97 : 64)
         .onHover { hover.isHovering = $0 }
-        .contentShape(shape)
+        .motion(value: model.status)
+        .motion(value: isSelecting)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel(model.title)
         .accessibilityValue(model.detail())
     }
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: GlassMetrics.cardRadius, style: .continuous)
-    }
-
     private var isCompleted: Bool { model.status == .completed }
-
-    /// Unduhan selesai cukup nama dan ukuran; progres dan status tidak menambah informasi.
-    private var completedSummary: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(model.title)
-                .font(.headline)
-                .lineLimit(2)
-                .truncationMode(.middle)
-            Text(Formatting.bytes(model.downloadedBytes))
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: GlassMetrics.grid) {
             Text(model.title)
-                .font(.headline)
-                .lineLimit(1)
+                .font(.body.weight(.medium))
+                .lineLimit(isCompleted ? 2 : 1)
                 .truncationMode(.middle)
             Spacer(minLength: GlassMetrics.grid)
             if model.status == .downloading {
@@ -126,8 +99,10 @@ public struct DownloadCardView: View {
                     .font(.callout)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-            } else {
-                StatusBadge(model.status)
+                    .fixedSize()
+                    .transition(.opacity)
+            } else if !isCompleted {
+                StatusBadge(model.status).fixedSize().transition(.opacity)
             }
         }
     }
@@ -136,44 +111,94 @@ public struct DownloadCardView: View {
         HStack(spacing: 12) {
             ProgressBarView(fraction: model.fraction, status: model.status)
             if let fraction = model.fraction {
-                Text(Formatting.percent(fraction: fraction))
+                let percent = Formatting.percent(fraction: fraction)
+                Text(percent)
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: fraction))
+                    .motion(value: percent)
                     .frame(minWidth: 36, alignment: .trailing)
             }
         }
     }
 
+    /// Tombol pertama tetap satu tombol yang sama di semua status, jadi ikonnya berubah bentuk
+    /// (jeda menjadi lanjut, lalu buka) alih-alih diganti.
     @ViewBuilder
     private var actionButtons: some View {
-        HStack(spacing: GlassMetrics.subGrid) {
-            switch model.status {
-            case .downloading:
-                iconButton("Pause", "pause.fill", actions.pause)
-                iconButton("Delete", "xmark", actions.cancel)
-            case .paused:
-                iconButton("Resume", "play.fill", actions.resume)
-                iconButton("Delete", "xmark", actions.cancel)
-            case .failed:
-                iconButton("Retry", "arrow.clockwise", actions.resume)
-                iconButton("Delete", "xmark", actions.cancel)
-            case .completed:
-                iconButton("Open", "arrow.up.forward.app", actions.open)
-                iconButton("Show in Finder", "magnifyingglass", actions.reveal)
-                iconButton("Delete", "xmark", actions.remove)
-            case .cancelled:
-                EmptyView()
+        if model.status != .cancelled {
+            HStack(spacing: 2) {
+                iconButton(primary.title, primary.symbol, primary.action)
+                if isCompleted {
+                    iconButton("Show in Finder", "magnifyingglass", actions.reveal)
+                        .transition(.materialize(scale: 0.6))
+                }
+                iconButton(
+                    model.status == .downloading || model.status == .paused ? "Cancel Download" : "Remove from List",
+                    "xmark", isCompleted ? actions.remove : actions.cancel)
             }
+        }
+    }
+
+    private var primary: (title: LocalizedStringKey, symbol: String, action: () -> Void) {
+        switch model.status {
+        case .downloading: ("Pause", "pause.fill", actions.pause)
+        case .paused: ("Resume", "play.fill", actions.resume)
+        case .failed: ("Retry", "arrow.clockwise", actions.resume)
+        case .completed, .cancelled: ("Open", "arrow.up.forward.app", actions.open)
         }
     }
 
     private func iconButton(_ title: LocalizedStringKey, _ symbol: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            Image(systemName: symbol).contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(GlassIconButtonStyle())
         .help(Text(title))
         .accessibilityLabel(Text(title))
+    }
+}
+
+/// Baris yang datanya sama tidak digambar ulang saat unduhan lain bergerak. Aksinya sengaja tidak
+/// dibandingkan: isinya hanya bergantung pada unduhan yang sama.
+extension DownloadCardView: @MainActor Equatable {
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model == rhs.model && lhs.isSelected == rhs.isSelected && lhs.isSelecting == rhs.isSelecting
+    }
+}
+
+/// Bentuk baris daftar: sorotan saat hover atau dipilih, dan garis tipis di antara baris.
+private struct ListRowModifier: ViewModifier {
+    let isSelected: Bool
+    let isHovering: Bool
+    let separatorInset: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: GlassMetrics.rowRadius, style: .continuous)
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background {
+                shape.fill(isSelected ? Color.accentColor.opacity(0.2) : Color.primary.opacity(isHovering ? 0.05 : 0))
+            }
+            .overlay(alignment: .bottom) {
+                Divider()
+                    .padding(.leading, separatorInset)
+                    .padding(.trailing, 12)
+                    .opacity(isSelected || isHovering ? 0 : 0.6)
+            }
+            .contentShape(shape)
+            .motion(GlassMotion.touch, value: isHovering)
+            .motion(GlassMotion.touch, value: isSelected)
+    }
+}
+
+extension View {
+    /// `separatorInset`: awal garis pemisah, sejajar dengan teks baris.
+    public func listRow(
+        isSelected: Bool = false, isHovering: Bool = false, separatorInset: CGFloat = 64
+    ) -> some View {
+        modifier(ListRowModifier(isSelected: isSelected, isHovering: isHovering, separatorInset: separatorInset))
     }
 }

@@ -31,6 +31,10 @@ struct OpenDownloaderApp: App {
                 }
                 .keyboardShortcut("n")
             }
+            CommandGroup(after: .pasteboard) {
+                Button("Find…") { model.ui.isSearching = true }
+                    .keyboardShortcut("f")
+            }
         }
 
         WindowGroup("Download", id: DownloadWindowPresenter.sceneID, for: DownloadWindowRef.self) { $ref in

@@ -8,7 +8,7 @@ enum SidebarWidth {
     static let maximum: CGFloat = 280
 }
 
-/// Membuat titlebar transparan dan menyatukan konten dengan area judul, sesuai desain Liquid Glass.
+/// Menjaga sidebar tetap terbuka. Titlebar dan toolbar dibiarkan milik sistem, yang menggambar kacanya.
 struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ConfiguringView() }
     func updateNSView(_ nsView: NSView, context: Context) {}
@@ -35,16 +35,10 @@ struct WindowConfigurator: NSViewRepresentable {
                 forName: NSWindow.didUpdateNotification, object: window, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    // SwiftUI memunculkan judul lagi, misalnya setelah sheet ditutup.
-                    if let window = self?.window, window.titleVisibility != .hidden { window.titleVisibility = .hidden }
                     if let content = self?.window?.contentView { self?.keepSidebarOpen(in: content) }
                 }
             }
             window.isRestorable = false
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.isMovableByWindowBackground = true
-            window.styleMask.insert(.fullSizeContentView)
         }
 
         /// Sidebar kiri tidak punya tombol untuk membukanya lagi, jadi tidak boleh tetap terciut,

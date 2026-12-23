@@ -28,5 +28,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Diisi `AppModel`; `nil` = tidak ada unduhan yang akan hilang.
+    static var quitPrompt: (_ isAutomatic: Bool) -> QuitPrompt? = { _ in nil }
+    /// Aplikasi sedang ditutup oleh aksi "setelah selesai", bukan oleh pengguna.
+    static var isQuittingAutomatically = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Log out, restart, dan shut down menyertakan alasan di Apple event-nya.
+        let isSessionEnding = NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        guard let prompt = Self.quitPrompt(Self.isQuittingAutomatically || isSessionEnding) else { return .terminateNow }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.message
+        // Return membatalkan: Quit yang tidak disengaja tidak boleh membuang unduhan.
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit").hasDestructiveAction = true
+        sender.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }

@@ -19,7 +19,7 @@ struct CardModelTests {
     @Test("downloading shows progress and time remaining")
     func downloading() {
         // 1.2 GB tersisa pada 38.4 MB/s = 31.25 detik, dibulatkan ke atas.
-        #expect(model(.downloading).detail(locale: en) == "3.4 GB of 4.6 GB • 00:00:32 remaining")
+        #expect(model(.downloading).detail(locale: en) == "3.4 GB of 4.6 GB • 32 sec left")
     }
 
     @Test("downloading without speed omits the estimate")
@@ -44,7 +44,7 @@ struct CardModelTests {
 
     @Test("failed prefers the error message")
     func failed() {
-        #expect(model(.failed, error: "server membalas HTTP 404").detail(locale: en) == "server membalas HTTP 404")
+        #expect(model(.failed, error: "The server responded with HTTP 404").detail(locale: en) == "The server responded with HTTP 404")
         #expect(model(.failed).detail(locale: en) == "Failed")
     }
 
@@ -55,7 +55,7 @@ struct CardModelTests {
 
     @Test("the time remaining stands on its own, only while there is an estimate")
     func timeRemaining() {
-        #expect(model(.downloading).timeRemaining == "00:00:32 remaining")
+        #expect(model(.downloading).timeRemaining == "32 sec left")
         #expect(model(.downloading, speed: 0).timeRemaining == nil)
         #expect(model(.downloading, total: nil).timeRemaining == nil)
         #expect(model(.paused).timeRemaining == nil)

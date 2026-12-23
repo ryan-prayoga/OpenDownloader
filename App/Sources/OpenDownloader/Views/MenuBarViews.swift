@@ -93,7 +93,7 @@ struct MenuBarPopoverView: View {
         .frame(width: 340)
         .contentShape(Rectangle())
         .overlay { if model.ui.isMenuDropTargeted { dropHighlight } }
-        .animation(GlassMotion.spring, value: model.ui.isMenuDropTargeted)
+        .motion(value: model.ui.isMenuDropTargeted)
         .dropDestination(for: URL.self) { urls, _ in
             guard let store = model.store else { return false }
             return DropHandling.handle(urls: urls, into: store)
@@ -141,7 +141,8 @@ struct MenuBarPopoverView: View {
     @ViewBuilder
     private func downloads(_ store: DownloadStore) -> some View {
         let newestFirst = store.items.reversed()
-        let active = Array(newestFirst.filter { $0.snapshot.state != .completed }.prefix(Self.maxActive))
+        let unfinished = newestFirst.filter { $0.snapshot.state != .completed }
+        let active = Array(unfinished.prefix(Self.maxActive))
         let finished = Array(
             newestFirst.filter { $0.snapshot.state == .completed && !store.menuHidden.contains($0.id) }
                 .prefix(Self.maxFinished))
@@ -152,7 +153,17 @@ struct MenuBarPopoverView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
             } else {
-                ForEach(active) { item in MenuDownloadRow(item: item, actions: actions(for: item, in: store)) }
+                ForEach(active) { item in
+                    MenuDownloadRow(item: item, actions: actions(for: item, in: store)).transition(.materialize)
+                }
+                if unfinished.count > active.count {
+                    moreButton("\(unfinished.count - active.count) more…")
+                }
+            }
+            if let next = store.scheduled.map(\.startAt).min() {
+                moreButton(
+                    "\(store.scheduled.count) scheduled • next \(next.formatted(date: .abbreviated, time: .shortened))",
+                    systemImage: "clock")
             }
             if !finished.isEmpty {
                 Divider()
@@ -167,10 +178,28 @@ struct MenuBarPopoverView: View {
                         .foregroundStyle(.secondary)
                         .help("Clear this list. Downloads stay in the main window.")
                 }
-                ForEach(finished) { item in MenuDownloadRow(item: item, actions: actions(for: item, in: store)) }
+                ForEach(finished) { item in
+                    MenuDownloadRow(item: item, actions: actions(for: item, in: store)).transition(.materialize)
+                }
             }
         }
-        .animation(GlassMotion.spring, value: active.map(\.id) + finished.map(\.id))
+        .motion(value: active.map(\.id) + finished.map(\.id))
+    }
+
+    /// Baris yang membuka jendela utama untuk melihat sisanya.
+    private func moreButton(_ title: String, systemImage: String = "ellipsis.circle") -> some View {
+        Button {
+            model.store?.selection = .all
+            dismiss()
+            openMainWindow()
+        } label: {
+            Label(title, systemImage: systemImage).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+        .help("Open the main window")
     }
 
     private static let maxActive = 4
@@ -196,18 +225,22 @@ struct MenuBarPopoverView: View {
     }
 
     private var footer: some View {
-        // Dua tombol berbagi lebar sama dan pembatas jatuh di tengah. Kapsulnya selebar konten,
-        // sejajar dengan judul dan ikon di atasnya.
-        GlassToolbar {
-            GlassToolbarButton("Add URL", systemImage: "plus") {
-                model.ui.showAddSheet = true
-                openMainWindow()
+        // Dua tombol kaca berbagi lebar sama, selebar konten di atasnya.
+        GlassGroup(spacing: GlassMetrics.grid) {
+            HStack(spacing: GlassMetrics.grid) {
+                Button {
+                    model.ui.showAddSheet = true
+                    openMainWindow()
+                } label: {
+                    Label("Add URL", systemImage: "plus").frame(maxWidth: .infinity)
+                }
+                .disabled(model.store == nil)
+                Button { openMainWindow() } label: {
+                    Label("Open Window", systemImage: "macwindow").frame(maxWidth: .infinity)
+                }
             }
-            .disabled(model.store == nil)
-            .frame(maxWidth: .infinity)
-            GlassToolbarDivider()
-            GlassToolbarButton("Open Window", systemImage: "macwindow") { openMainWindow() }
-                .frame(maxWidth: .infinity)
+            .glassButtons()
+            .controlSize(.large)
         }
     }
 
@@ -263,8 +296,9 @@ private struct MenuDownloadRow: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     .lineLimit(1).truncationMode(.tail)
             }
-            HStack(spacing: GlassMetrics.subGrid) { buttons(card.status) }
+            HStack(spacing: 2) { buttons(card.status) }
         }
+        .motion(value: card.status)
         .contentShape(Rectangle())
         .contextMenu { menu(card.status) }
         .accessibilityElement(children: .contain)

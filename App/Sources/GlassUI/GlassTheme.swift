@@ -5,15 +5,13 @@ import SwiftUI
 public enum GlassMetrics {
     public static let subGrid: CGFloat = 4
     public static let grid: CGFloat = 8
-    public static let cardRadius: CGFloat = 20
+    /// Sudut baris daftar.
+    public static let rowRadius: CGFloat = 12
+    /// Sudut panel kaca yang melayang.
+    public static let panelRadius: CGFloat = 18
     public static let barHeight: CGFloat = 6
     public static let toolbarTarget: CGFloat = 32
     public static let minimumTarget: CGFloat = 44
-}
-
-public enum GlassMotion {
-    /// Pegas standar untuk perubahan status, progress, dan hover.
-    public static let spring: Animation = .spring(response: 0.35, dampingFraction: 0.82)
 }
 
 /// Latar kaca. macOS 26+ memakai Liquid Glass sungguhan (`glassEffect`); versi lebih lama

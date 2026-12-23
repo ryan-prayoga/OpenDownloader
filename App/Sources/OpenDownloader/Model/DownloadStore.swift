@@ -7,6 +7,11 @@ struct ScheduledDownload: Codable, Identifiable, Equatable {
     var id = UUID()
     var url: String
     var startAt: Date
+
+    /// Nama berkas yang diperkirakan dari tautannya.
+    var fileName: String {
+        DestinationPlanner.fileName(from: URL(string: url) ?? URL(fileURLWithPath: "/download"))
+    }
 }
 
 struct VideoPageChoices: Identifiable {
@@ -21,13 +26,29 @@ struct VideoPageChoices: Identifiable {
 @Observable
 final class DownloadStore {
     static let scheduleKey = "scheduledDownloads"
+    static let sortOrderKey = "downloadSortOrder"
 
-    private(set) var items: [DownloadItem] = []
+    private(set) var items: [DownloadItem] = [] {
+        didSet {
+            let updated = Self.tally(items)
+            if updated != counts { counts = updated }
+        }
+    }
+    /// Jumlah per pilihan sidebar. Terpisah dari `items` supaya sidebar tidak digambar ulang
+    /// setiap kali hanya progres yang berubah.
+    private var counts: [SidebarSelection: Int] = [:]
     /// Menunggu waktu mulai; dimulai otomatis oleh `refresh()` saat waktunya tiba.
     private(set) var scheduled: [ScheduledDownload] = []
     var selection: SidebarSelection = .all {
         // Yang tidak lagi tampil tidak boleh tetap bertanda lalu ikut terhapus.
-        didSet { selectedIDs.formIntersection(visibleItems.map(\.id)) }
+        didSet { deselectHidden() }
+    }
+    /// Menyaring daftar menurut nama berkas atau situs asal.
+    var searchText = "" {
+        didSet { deselectHidden() }
+    }
+    var sortOrder: DownloadSortOrder = .newest {
+        didSet { scheduleDefaults?.set(sortOrder.rawValue, forKey: Self.sortOrderKey) }
     }
     /// Bawaan dari Settings untuk jendela saat selesai; berlaku juga bagi unduhan yang sedang berjalan.
     var showCompletionWindowByDefault = true
@@ -39,10 +60,13 @@ final class DownloadStore {
     private(set) var isSelecting = false
     /// Titik awal rentang Shift-klik.
     @ObservationIgnored private var selectionAnchor: UInt64?
+    /// Yang terakhir dipilih; titik berangkat tombol panah.
+    @ObservationIgnored private var selectionCursor: UInt64?
     /// Pesan galat terakhir untuk ditampilkan; UI mengosongkannya setelah ditampilkan.
     var lastError: String?
 
-    /// Dipanggil dengan ID setiap kali engine menerima unduhan baru (dari UI, extension, atau jadwal).
+    /// Dipanggil dengan ID setiap kali engine menerima satu unduhan baru (dari UI, extension, atau jadwal).
+    /// Tidak dipanggil untuk beberapa tautan sekaligus: layar akan penuh jendela.
     @ObservationIgnored var onStarted: ((UInt64) -> Void)?
 
     /// Dipanggil sekali per unduhan saat statusnya menjadi `completed`.
@@ -104,6 +128,9 @@ final class DownloadStore {
         {
             scheduled = saved
         }
+        if let saved = scheduleDefaults?.string(forKey: Self.sortOrderKey).flatMap(DownloadSortOrder.init) {
+            sortOrder = saved
+        }
         if let historyURL {
             do {
                 let saved = try JSONDecoder().decode([CompletedDownload].self, from: Data(contentsOf: historyURL))
@@ -126,15 +153,53 @@ final class DownloadStore {
 
     // MARK: Turunan
 
-    var activeCount: Int { items.filter { $0.snapshot.state == .downloading }.count }
+    var activeCount: Int { count(for: .downloading) }
 
     var totalSpeed: UInt64 {
         items.filter { $0.snapshot.state == .downloading }.reduce(0) { $0 + $1.snapshot.speedBytesPerSec }
     }
 
-    var visibleItems: [DownloadItem] { items.filter { Self.matches($0, selection) } }
+    var visibleItems: [DownloadItem] {
+        items.filter { Self.matches($0, selection) && matchesSearch($0.title, $0.sourceHost) }
+    }
 
-    func count(for selection: SidebarSelection) -> Int { items.filter { Self.matches($0, selection) }.count }
+    /// Tautan terjadwal yang cocok dengan pilihan sidebar: semuanya, atau menurut kategorinya.
+    var visibleScheduled: [ScheduledDownload] {
+        scheduled.filter { link in
+            let inSelection = switch selection {
+            case .all: true
+            case .category(let category): DownloadCategory.classify(fileName: link.fileName) == category
+            case .downloading, .paused, .completed, .failed: false
+            }
+            return inSelection && matchesSearch(link.fileName, URL(string: link.url)?.host())
+        }
+    }
+
+    var isSearching: Bool { !searchQuery.isEmpty }
+
+    private var searchQuery: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func matchesSearch(_ name: String, _ host: String?) -> Bool {
+        let query = searchQuery
+        return query.isEmpty || name.localizedStandardContains(query) || host?.localizedStandardContains(query) == true
+    }
+
+    func count(for selection: SidebarSelection) -> Int { counts[selection] ?? 0 }
+
+    private static func tally(_ items: [DownloadItem]) -> [SidebarSelection: Int] {
+        var counts: [SidebarSelection: Int] = [.all: items.count]
+        for item in items {
+            counts[.category(item.category), default: 0] += 1
+            switch item.snapshot.state {
+            case .downloading: counts[.downloading, default: 0] += 1
+            case .paused: counts[.paused, default: 0] += 1
+            case .completed: counts[.completed, default: 0] += 1
+            case .failed: counts[.failed, default: 0] += 1
+            case .cancelled: break
+            }
+        }
+        return counts
+    }
 
     /// Yang ditampilkan inspector: hanya kalau tepat satu yang ditandai.
     var selectedItem: DownloadItem? { selectedIDs.count == 1 ? selectedIDs.first.flatMap(item) : nil }
@@ -143,8 +208,13 @@ final class DownloadStore {
 
     enum SelectionClick { case replace, toggle, range }
 
-    /// Urutan di layar: yang terbaru di atas.
-    var displayedItems: [DownloadItem] { visibleItems.reversed() }
+    /// Dalam urutan di layar.
+    var displayedItems: [DownloadItem] { sortOrder.apply(to: visibleItems) }
+
+    private func deselectHidden() {
+        guard !selectedIDs.isEmpty else { return }
+        selectedIDs.formIntersection(visibleItems.map(\.id))
+    }
 
     /// Yang ditandai dan sedang tampil; hanya ini yang bisa dihapus lewat pilihan.
     private var selectedVisibleIDs: [UInt64] { displayedItems.map(\.id).filter(selectedIDs.contains) }
@@ -156,6 +226,7 @@ final class DownloadStore {
     var allVisibleSelected: Bool { !visibleItems.isEmpty && selectedVisibleCount == visibleItems.count }
 
     func select(_ id: UInt64, _ click: SelectionClick = .replace) {
+        selectionCursor = id
         if click == .range, let anchor = selectionAnchor {
             let order = displayedItems.map(\.id)
             if let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: id) {
@@ -169,6 +240,18 @@ final class DownloadStore {
             selectedIDs = [id]
         }
         selectionAnchor = id
+    }
+
+    /// Tombol panah: pindah ke unduhan di atas atau bawahnya; `extending` (⇧) memperluas rentang.
+    /// Mengembalikan yang dituju. Di mode pilih tidak berlaku, supaya tanda yang ada tidak hilang.
+    @discardableResult
+    func moveSelection(by step: Int, extending: Bool = false) -> UInt64? {
+        let order = displayedItems.map(\.id)
+        guard !isSelecting, !order.isEmpty else { return nil }
+        let current = selectedIDs.isEmpty ? nil : selectionCursor.flatMap(order.firstIndex)
+        let target = current.map { min(max($0 + step, 0), order.count - 1) } ?? (step > 0 ? 0 : order.count - 1)
+        select(order[target], extending && current != nil ? .range : .replace)
+        return order[target]
     }
 
     func startSelecting() { isSelecting = true }
@@ -234,15 +317,16 @@ final class DownloadStore {
             return 0
         }
         var accepted = 0
+        let isBatch = urls.reduce(0) { $0 + (selectedVideos[$1]?.count ?? 1) } > 1
         for page in urls {
             guard let videos = selectedVideos[page] else {
-                if add(url: page, audio: audio) { accepted += 1 }
+                if add(url: page, audio: audio, isBatch: isBatch) { accepted += 1 }
                 continue
             }
             for video in videos {
                 do {
                     let headers = Self.headerFields(cookies: nil, referrer: nil, userAgent: video.userAgent)
-                    _ = try performAdd(url: video.url, suggestedName: nil, headers: headers, audio: audio)
+                    _ = try performAdd(url: video.url, suggestedName: nil, headers: headers, audio: audio, isBatch: isBatch)
                     lastError = nil
                     accepted += 1
                 } catch {
@@ -280,13 +364,13 @@ final class DownloadStore {
     }
 
     @discardableResult
-    func add(url: URL, audio: AudioFormat? = nil) -> Bool {
+    func add(url: URL, audio: AudioFormat? = nil, isBatch: Bool = false) -> Bool {
         if let resolver = sessionResolver, let link = GofileLink(url: url) {
-            addAfterResolvingSession(link, with: resolver)
+            addAfterResolvingSession(link, with: resolver, isBatch: isBatch)
             return true
         }
         do {
-            _ = try performAdd(url: url, suggestedName: nil, headers: [], audio: audio)
+            _ = try performAdd(url: url, suggestedName: nil, headers: [], audio: audio, isBatch: isBatch)
             lastError = nil
             return true
         } catch {
@@ -297,13 +381,16 @@ final class DownloadStore {
 
     /// Tautan yang butuh sesi browser: buka sesinya dulu (beberapa detik), baru serahkan ke engine.
     /// Kegagalannya dilaporkan lewat `lastError`.
-    private func addAfterResolvingSession(_ link: GofileLink, with resolver: any DownloadSessionResolving) {
+    private func addAfterResolvingSession(
+        _ link: GofileLink, with resolver: any DownloadSessionResolving, isBatch: Bool
+    ) {
         Task { [weak self] in
             do {
                 let cookie = try await resolver.cookieHeader(for: link)
                 guard let self else { return }
                 _ = try self.performAdd(
-                    url: link.downloadURL, suggestedName: nil, headers: [HeaderField(name: "Cookie", value: cookie)])
+                    url: link.downloadURL, suggestedName: nil, headers: [HeaderField(name: "Cookie", value: cookie)],
+                    isBatch: isBatch)
                 self.lastError = nil
             } catch {
                 self?.lastError = Self.message(for: error)
@@ -333,7 +420,7 @@ final class DownloadStore {
 
     private func performAdd(
         url: URL, suggestedName: String?, headers: [HeaderField], audio requestedAudio: AudioFormat? = nil,
-        quality: UInt32? = nil
+        quality: UInt32? = nil, isBatch: Bool = false
     ) throws -> UInt64 {
         let suggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // Hanya halaman video (yt-dlp) yang bisa jadi audio; berkas lain mengabaikan permintaan audio.
@@ -350,8 +437,10 @@ final class DownloadStore {
 
         let id = try engine.addDownload(spec: spec)
         requests[id] = url
+        // Jendela saat selesai juga ditahan untuk rombongan; bisa dinyalakan per unduhan.
+        if isBatch { completionWindowChoices[id] = false }
         refresh()
-        onStarted?(id)
+        if !isBatch { onStarted?(id) }
         return id
     }
 
@@ -381,7 +470,7 @@ final class DownloadStore {
             lastError = "No http or https links were found."
             return 0
         }
-        if date <= now() { return urls.filter { add(url: $0) }.count }
+        if date <= now() { return urls.filter { add(url: $0, isBatch: urls.count > 1) }.count }
         scheduled.append(contentsOf: urls.map { ScheduledDownload(url: $0.absoluteString, startAt: date) })
         persistSchedules()
         return urls.count
@@ -409,7 +498,7 @@ final class DownloadStore {
         scheduled.removeAll { item in due.contains { $0.id == item.id } }
         persistSchedules()
         for item in due {
-            if let url = URL(string: item.url) { add(url: url) }
+            if let url = URL(string: item.url) { add(url: url, isBatch: due.count > 1) }
         }
     }
 
@@ -447,9 +536,9 @@ final class DownloadStore {
         return request
     }
 
-    /// "Delete All": yang sedang tampil menurut pilihan sidebar. Tautan terjadwal hanya di All Downloads.
+    /// "Remove All": persis yang sedang tampil menurut pilihan sidebar dan pencarian.
     func deletionRequestForVisible() -> DeletionRequest? {
-        deletionRequest(downloads: visibleItems.map(\.id), scheduled: selection == .all ? scheduled.map(\.id) : [])
+        deletionRequest(downloads: visibleItems.map(\.id), scheduled: visibleScheduled.map(\.id))
     }
 
     /// Sembunyikan satu unduhan selesai dari popover menu bar. Tetap ada di jendela utama dan berkasnya utuh.
@@ -541,15 +630,16 @@ final class DownloadStore {
         for snapshot in engine.snapshots() {
             guard let url = requests[snapshot.id], !hidden.contains(snapshot.id) else { continue }
 
-            let item = DownloadItem(sourceHost: url.host(percentEncoded: false), snapshot: snapshot)
+            let item = DownloadItem(
+                sourceHost: url.host(percentEncoded: false), snapshot: snapshot, sourceURL: url)
             if snapshot.state == .completed, knownStates[snapshot.id] != .completed { completions.append(item) }
             if snapshot.state == .failed, knownStates[snapshot.id] != .failed { failures.append(item) }
             knownStates[snapshot.id] = snapshot.state
             if snapshot.state != .cancelled { updated.append(item) }
         }
 
-        items = updated
-        // Hanya ditulis kalau berubah: `refresh()` berjalan terus selama ada unduhan aktif.
+        // Hanya ditulis kalau berubah: `refresh()` berjalan terus, juga saat tidak ada unduhan.
+        if updated != items { items = updated }
         if !selectedIDs.isEmpty {
             let remaining = selectedIDs.intersection(updated.map(\.id))
             if remaining != selectedIDs { selectedIDs = remaining }
@@ -575,14 +665,14 @@ final class DownloadStore {
         }
     }
 
-    /// Mulai membaca engine secara berkala: cepat saat ada unduhan aktif, lambat saat idle.
+    /// Mulai membaca engine secara berkala: dua kali sedetik saat ada unduhan aktif, lebih jarang saat idle.
     func startPolling() {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 self.refresh()
-                try? await Task.sleep(for: .milliseconds(self.activeCount > 0 ? 150 : 700))
+                try? await Task.sleep(for: .milliseconds(self.activeCount > 0 ? 500 : 700))
             }
         }
     }

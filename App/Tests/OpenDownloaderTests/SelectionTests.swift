@@ -94,7 +94,7 @@ struct SelectionTests {
         store.select(2)
         store.select(4)
         let request = try #require(store.deletionRequestForSelection())
-        #expect(request.title == "Delete 2 downloads?")
+        #expect(request.title == "Remove 2 downloads from the list?")
         store.delete(request, trashFiles: false)
         #expect(store.items.map(\.id) == [1, 3])
         #expect(engine.calls.contains("cancel 2") && engine.calls.contains("cancel 4"))

@@ -36,12 +36,12 @@ public struct DownloadCardModel: Identifiable, Equatable, Sendable {
         Formatting.fraction(downloaded: downloadedBytes, total: totalBytes)
     }
 
-    /// "00:00:32 remaining", atau `nil` kalau sedang tidak mengunduh atau sisanya tidak bisa diperkirakan.
+    /// "32 sec left", atau `nil` kalau sedang tidak mengunduh atau sisanya tidak bisa diperkirakan.
     public var timeRemaining: String? {
         guard status == .downloading, let totalBytes else { return nil }
         let remaining = totalBytes > downloadedBytes ? totalBytes - downloadedBytes : 0
         return Formatting.eta(remainingBytes: remaining, bytesPerSecond: speedBytesPerSecond)
-            .map { "\($0) remaining" }
+            .map { "\($0) left" }
     }
 
     /// "3.4 GB of 4.6 GB"; setelah selesai hanya ukuran akhirnya.

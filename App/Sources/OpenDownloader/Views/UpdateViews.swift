@@ -58,17 +58,14 @@ struct UpdateBanner: View {
     let update: AvailableUpdate
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.down.app").font(.title3)
-            Text("OpenDownloader \(update.version) is available")
-            Spacer()
+        GlassToolbar(tint: .accentColor.opacity(0.35)) {
+            Image(systemName: "arrow.down.app").font(.title3).padding(.leading, 8)
+            Text("OpenDownloader \(update.version) is available").padding(.horizontal, 6).fixedSize()
+            GlassToolbarDivider()
             Button("Later") { updates.bannerDismissed = true }
             Button("Download…") { NSWorkspace.shared.open(update.page) }
         }
-        .glassButtons()
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .glassSurface(in: Capsule(), tint: .accentColor)
+        .buttonStyle(GlassToolbarButtonStyle())
         .accessibilityElement(children: .contain)
     }
 }

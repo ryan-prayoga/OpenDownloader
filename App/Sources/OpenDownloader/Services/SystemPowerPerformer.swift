@@ -15,7 +15,9 @@ struct SystemPowerPerformer: PowerActionPerformer {
         case .shutDown:
             NSAppleScript(source: "tell application \"System Events\" to shut down")?.executeAndReturnError(nil)
         case .quit:
+            AppDelegate.isQuittingAutomatically = true
             NSApplication.shared.terminate(nil)
+            AppDelegate.isQuittingAutomatically = false // hanya sampai sini kalau dibatalkan
         }
     }
 }

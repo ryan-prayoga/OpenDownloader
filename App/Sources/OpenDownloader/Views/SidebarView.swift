@@ -1,3 +1,4 @@
+import GlassUI
 import SwiftUI
 
 struct SidebarView: View {
@@ -25,6 +26,15 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            SettingsLink {
+                Label("Settings", systemImage: "gearshape")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(GlassToolbarButtonStyle())
+            .padding(8)
+        }
     }
 
     private func row(_ value: SidebarSelection, _ title: LocalizedStringKey, _ symbol: String) -> some View {

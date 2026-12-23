@@ -34,7 +34,8 @@ struct AddDownloadSheet: View {
             }
 
             if ui.videoPages.isEmpty {
-                TextField("https://example.com/file.zip", text: $ui.addText, axis: .vertical)
+                // `verbatim`: string biasa diubah SwiftUI menjadi tautan biru, seperti sudah terisi.
+                TextField("Links", text: $ui.addText, prompt: Text(verbatim: "https://example.com/file.zip"), axis: .vertical)
                     .lineLimit(3...8)
                     .textFieldStyle(.plain)
                     .onSubmit(submit)
@@ -84,7 +85,10 @@ struct AddDownloadSheet: View {
         .glassButtons()
         .padding(GlassMetrics.dialogInset)
         .frame(width: 500)
-        .onAppear { store.lastError = nil }
+        .onAppear {
+            store.lastError = nil
+            ui.refreshScheduleDate()
+        }
         .onDisappear {
             ui.videoInspection?.cancel()
             ui.videoInspection = nil
@@ -194,7 +198,7 @@ struct AddDownloadSheet: View {
                 Toggle("Start at", isOn: $ui.scheduleEnabled)
                     .toggleStyle(.checkbox)
                 Spacer()
-                DatePicker("Start time", selection: $ui.scheduleDate, displayedComponents: [.date, .hourAndMinute])
+                DatePicker("Start time", selection: $ui.scheduleDate, in: Date()..., displayedComponents: [.date, .hourAndMinute])
                     .labelsHidden()
                     .disabled(!ui.scheduleEnabled)
             }

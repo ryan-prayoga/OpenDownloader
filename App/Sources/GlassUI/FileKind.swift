@@ -12,10 +12,13 @@ public enum FileKind: String, CaseIterable, Sendable {
         .documents: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "epub", "pages", "numbers", "key", "md"],
     ]
 
+    private static let kindByExtension: [String: FileKind] = Dictionary(
+        extensions.flatMap { kind, list in list.map { ($0, kind) } }, uniquingKeysWith: { first, _ in first })
+
     public static func classify(fileName: String) -> FileKind {
         let ext = (fileName as NSString).pathExtension.lowercased()
         guard !ext.isEmpty else { return .other }
-        return extensions.first { $0.value.contains(ext) }?.key ?? .other
+        return kindByExtension[ext] ?? .other
     }
 
     /// Teks format pada ikon, misalnya "MKV". `nil` kalau ekstensinya kosong atau lebih dari

@@ -9,7 +9,7 @@ A download manager for macOS: a Rust engine, a SwiftUI app, and an extension for
 - Browser extension (Chrome, Brave, Edge, Chromium): takes over downloads and shows a download button on videos.
 - New downloads are sorted into folders by type (Video, Audio, Compressed, Programs, Documents, Other); this can be turned off.
 - Runs from the menu bar without a Dock icon; choose **Open Window** there to show the main window.
-- A small window per download, a history of completed downloads, scheduling, and delete with confirmation (optionally moving files to the Trash).
+- A small window per download, a history of completed downloads, scheduling, search and sorting, and removal with confirmation (optionally moving files to the Trash).
 
 ## Requirements
 
@@ -40,7 +40,7 @@ To update, replace the app in Applications. For the extension, replace the folde
 
 ## Limitations
 
-- The download list is not saved between launches.
+- Unfinished downloads are not kept when you quit; the app asks first. Completed and scheduled downloads are.
 - DRM-protected video is not supported.
 - Not signed with an Apple Developer ID, and there is no Intel build.
 

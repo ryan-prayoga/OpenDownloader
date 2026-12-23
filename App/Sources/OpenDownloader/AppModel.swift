@@ -8,11 +8,16 @@ import Observation
 @Observable
 final class UIState {
     var showAddSheet = false
+    /// Kolom pencarian di toolbar sedang dipakai.
+    var isSearching = false
     /// Menunggu konfirmasi di jendela utama.
     var pendingDeletion: DeletionRequest?
     /// Memunculkan lagi jendela unduhan yang disembunyikan.
     @ObservationIgnored var showDownloadWindow: (UInt64) -> Void = { _ in }
-    var showInspector = true
+    /// Tertutup sampai pengguna membukanya; pilihannya diingat.
+    var showInspector = UserDefaults.standard.bool(forKey: UIState.showInspectorKey) {
+        didSet { UserDefaults.standard.set(showInspector, forKey: Self.showInspectorKey) }
+    }
     var isDropTargeted = false
     var isMenuDropTargeted = false
     var addText = ""
@@ -24,6 +29,14 @@ final class UIState {
     /// Format audio untuk halaman video di sheet Add Download; `nil` = video.
     var addAudio: AudioFormat?
     var scheduleDate = Date().addingTimeInterval(3600)
+
+    private static let showInspectorKey = "showInspector"
+
+    /// Dipanggil saat sheet Add Download dibuka. Aplikasi bisa menyala berhari-hari, jadi "satu jam
+    /// lagi" dihitung dari sekarang, kecuali pengguna sudah memilih waktu yang belum lewat.
+    func refreshScheduleDate(now: Date = Date()) {
+        if !scheduleEnabled || scheduleDate <= now { scheduleDate = now.addingTimeInterval(3600) }
+    }
 }
 
 /// Akar komposisi: membuat engine, store, dan layanan sistem lalu menyambungkannya.
@@ -83,6 +96,10 @@ final class AppModel {
             }
             store.onFailed = { [notifications, settings] item in
                 if settings.notificationsEnabled { notifications.notifyFailed(item) }
+            }
+            AppDelegate.quitPrompt = { [store] isAutomatic in
+                store.refresh()
+                return QuitPrompt(states: store.items.map(\.snapshot.state), isAutomatic: isAutomatic)
             }
             self.engine = engine
             self.store = store

@@ -14,6 +14,8 @@ struct DownloadWindowView: View {
         Group {
             if let store = model.store, let downloadID, let item = store.item(downloadID) {
                 DownloadDetail(store: store, item: item, close: { dismiss() })
+                    // Tanpa ini semua jendela bernama "Download" di menu Window dan Mission Control.
+                    .navigationTitle(item.title)
             } else {
                 // Dibatalkan, dibersihkan dari daftar, atau jendela sisa sesi sebelumnya.
                 // Ditutup lewat `NSWindow`: `dismiss()` tidak menutup jendela yang dipulihkan SwiftUI.
@@ -22,10 +24,22 @@ struct DownloadWindowView: View {
             }
         }
         .frame(width: 460)
-        .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
+        .translucentWindow()
         .background(WindowAccessor { [model] window in
             if let downloadID { model.downloadWindows.windowAppeared(window, for: downloadID) }
         })
+    }
+}
+
+extension View {
+    /// Latar jendela kecil yang tembus pandang, seperti panel sistem. macOS 14 memakai latar biasa.
+    @ViewBuilder
+    fileprivate func translucentWindow() -> some View {
+        if #available(macOS 15.0, *) {
+            containerBackground(.regularMaterial, for: .window).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
+        }
     }
 }
 
@@ -114,6 +128,8 @@ private struct DownloadDetail: View {
                 if let fraction = card.fraction {
                     Text(card.status == .completed ? "100%" : Formatting.percent(fraction: fraction))
                         .font(.title2.weight(.semibold))
+                        .contentTransition(.numericText(value: fraction))
+                        .motion(value: Formatting.percent(fraction: fraction))
                 }
                 StatusBadge(card.status)
                 Spacer(minLength: 8)
@@ -164,8 +180,10 @@ private struct DownloadDetail: View {
         HStack {
             // Tindakan destruktif sendirian di kiri, jauh dari tombol yang sering ditekan.
             switch status {
-            case .downloading, .paused, .failed:
-                cancelButton
+            case .downloading, .paused:
+                removeButton("Cancel Download…")
+            case .failed:
+                removeButton("Remove from List…")
             case .completed:
                 Button("Show in Finder") { FileActions.reveal(item.destination) }
             case .cancelled:
@@ -173,11 +191,14 @@ private struct DownloadDetail: View {
             }
             Spacer()
             // Berkasnya baru ada setelah selesai; sebelum itu yang berguna adalah menyingkirkan jendela.
-            if status == .completed || status == .cancelled {
-                Button("Close", action: close)
-            } else {
+            if status == .downloading || status == .paused {
                 Button("Hide", action: close)
-                    .help("The download continues. Double-click it in the list to show this window again.")
+                    .help(
+                        status == .downloading
+                            ? "The download continues. Double-click it in the list to show this window again."
+                            : "The download stays paused. Double-click it in the list to show this window again.")
+            } else {
+                Button("Close", action: close)
             }
             switch status {
             case .downloading:
@@ -197,8 +218,8 @@ private struct DownloadDetail: View {
         }
     }
 
-    private var cancelButton: some View {
-        Button("Cancel Download…", role: .destructive) {
+    private func removeButton(_ title: LocalizedStringKey) -> some View {
+        Button(title, role: .destructive) {
             prompt.request = store.deletionRequest(downloads: [item.id])
         }
     }

@@ -376,10 +376,10 @@ struct DownloadStoreTests {
         let request = try #require(store.deletionRequest(downloads: [1, 2, 3, 99]))
         #expect(request.downloadIDs == [1, 2, 3])
         #expect((request.completed, request.unfinished, request.count) == (1, 2, 3))
-        #expect(request.title == "Delete 3 downloads?")
+        #expect(request.title == "Remove 3 downloads from the list?")
         #expect(store.items.count == 3 && trashed.isEmpty && !engine.calls.contains { $0.hasPrefix("cancel") })
         #expect(store.deletionRequest(downloads: [99]) == nil)
-        #expect(store.deletionRequest(downloads: [1])?.title == "Delete “done.bin”?")
+        #expect(store.deletionRequest(downloads: [1])?.title == "Remove “done.bin” from the list?")
     }
 
     @Test("hiding completed from the menu leaves the main list, files and unfinished downloads alone")

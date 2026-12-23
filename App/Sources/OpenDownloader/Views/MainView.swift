@@ -31,21 +31,19 @@ struct MainView: View {
                 DownloadListView(store: store, finish: finish, ui: ui, updates: updates)
                     .frame(minWidth: 0, maxWidth: .infinity)
                 if ui.showInspector {
-                    HStack(spacing: 0) {
-                        Divider().ignoresSafeArea()
-                        InspectorView(item: store.selectedItem)
-                            .frame(width: Self.inspectorWidth)
-                            .frame(maxHeight: .infinity)
-                    }
-                    .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-                    .transition(.move(edge: .trailing))
+                    InspectorView(item: store.selectedItem)
+                        .frame(width: Self.inspectorWidth)
+                        .frame(maxHeight: .infinity)
+                        .glassSurface(in: RoundedRectangle(cornerRadius: GlassMetrics.panelRadius, style: .continuous))
+                        .padding([.trailing, .bottom], 10)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .animation(GlassMotion.spring, value: ui.showInspector)
+            .motion(value: ui.showInspector)
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         }
-        // Judul disembunyikan dan tombol ada di toolbar kapsul, jadi latar titlebar hanya jadi pita kosong.
+        // Tanpa pita latar: tombolnya kaca sendiri-sendiri dan isi daftar terlihat lewat di bawahnya.
         .toolbarBackground(.hidden, for: .windowToolbar)
-        .hidingWindowTitle()
         .sheet(isPresented: $ui.showAddSheet) {
             AddDownloadSheet(store: store, ui: ui)
         }
@@ -70,19 +68,7 @@ struct MainView: View {
             DropHandling.handle(text: texts.joined(separator: "\n"), into: store)
         }
         .overlay { if ui.isDropTargeted { DropOverlay() } }
-        .animation(GlassMotion.spring, value: ui.isDropTargeted)
-    }
-}
-
-extension View {
-    /// Judul di toolbar. `titleVisibility` saja tidak cukup; di macOS 14 hanya itu yang tersedia.
-    @ViewBuilder
-    fileprivate func hidingWindowTitle() -> some View {
-        if #available(macOS 15.0, *) {
-            toolbar(removing: .title)
-        } else {
-            self
-        }
+        .motion(value: ui.isDropTargeted)
     }
 }
 
@@ -101,6 +87,6 @@ private struct DropOverlay: View {
             }
             .padding(12)
             .allowsHitTesting(false)
-            .transition(.opacity)
+            .transition(.materialize(scale: 0.98))
     }
 }

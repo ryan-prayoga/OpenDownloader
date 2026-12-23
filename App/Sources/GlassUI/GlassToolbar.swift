@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Toolbar kapsul melayang bergaya Liquid Glass. Isi: `GlassToolbarButton` dan `GlassToolbarDivider`.
+/// Bilah kapsul melayang bergaya Liquid Glass. Isi: `GlassToolbarButton` dan `GlassToolbarDivider`.
 public struct GlassToolbar<Content: View>: View {
+    private let tint: Color?
     private let content: Content
 
-    public init(@ViewBuilder content: () -> Content) {
+    public init(tint: Color? = nil, @ViewBuilder content: () -> Content) {
+        self.tint = tint
         self.content = content()
     }
 
@@ -23,7 +25,7 @@ public struct GlassToolbar<Content: View>: View {
         HStack(spacing: GlassMetrics.subGrid) { content }
             .padding(.horizontal, GlassMetrics.grid)
             .padding(.vertical, 6)
-            .glassSurface(in: Capsule())
+            .glassSurface(in: Capsule(), tint: tint, interactive: true)
     }
 }
 
@@ -99,15 +101,17 @@ public struct GlassToolbarButtonStyle: ButtonStyle {
                 .background(
                     Capsule().fill(.primary.opacity(configuration.isPressed ? 0.16 : (hover.isHovering ? 0.08 : 0)))
                 )
+                .scaleEffect(configuration.isPressed ? 0.96 : 1)
                 .contentShape(Capsule())
                 .onHover { hover.isHovering = $0 }
-                .animation(GlassMotion.spring, value: hover.isHovering)
-                .animation(GlassMotion.spring, value: configuration.isPressed)
+                .motion(GlassMotion.touch, value: hover.isHovering)
+                .motion(GlassMotion.touch, value: configuration.isPressed)
         }
     }
 }
 
-/// Tombol ikon bulat untuk aksi di dalam kartu; bawaannya 32 pt, lebih kecil untuk baris padat.
+/// Tombol ikon bulat untuk aksi di dalam baris; bawaannya 32 pt, lebih kecil untuk baris padat.
+/// Lingkarannya baru tampak di bawah pointer, supaya deretan tombol tidak bersaing dengan isinya.
 public struct GlassIconButtonStyle: ButtonStyle {
     private let size: CGFloat
 
@@ -128,14 +132,16 @@ public struct GlassIconButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundStyle(isEnabled ? .primary : .tertiary)
+                .foregroundStyle(isEnabled ? (hover.isHovering ? .primary : .secondary) : .tertiary)
                 .frame(width: size, height: size)
                 .background(
-                    Circle().fill(.primary.opacity(configuration.isPressed ? 0.18 : (hover.isHovering ? 0.10 : 0.05)))
+                    Circle().fill(.primary.opacity(configuration.isPressed ? 0.18 : (hover.isHovering ? 0.10 : 0)))
                 )
+                .scaleEffect(configuration.isPressed ? 0.9 : 1)
                 .contentShape(Circle())
                 .onHover { hover.isHovering = $0 }
-                .animation(GlassMotion.spring, value: hover.isHovering)
+                .motion(GlassMotion.touch, value: hover.isHovering)
+                .motion(GlassMotion.touch, value: configuration.isPressed)
         }
     }
 }

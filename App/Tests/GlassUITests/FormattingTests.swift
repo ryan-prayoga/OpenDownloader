@@ -45,12 +45,21 @@ struct FormattingTests {
         #expect(Formatting.duration(seconds: .nan) == "00:00:00")
     }
 
+    @Test("rough durations drop the units that do not matter", arguments: [
+        (0.0, "0 sec"), (59.9, "59 sec"), (60.0, "1 min"), (270.0, "4 min"), (3_600.0, "1 hr"),
+        (3_900.0, "1 hr 5 min"), (86_400.0, "1 day"), (200_000.0, "2 days"), (.infinity, "over 99 days"),
+        (-5.0, "0 sec"), (.nan, "0 sec"),
+    ])
+    func roughDuration(seconds: Double, expected: String) {
+        #expect(Formatting.roughDuration(seconds: seconds) == expected)
+    }
+
     @Test("eta needs a positive speed")
     func eta() {
         #expect(Formatting.eta(remainingBytes: 1_000, bytesPerSecond: 0) == nil)
-        #expect(Formatting.eta(remainingBytes: 0, bytesPerSecond: 0) == "00:00:00")
-        #expect(Formatting.eta(remainingBytes: 3_200, bytesPerSecond: 100) == "00:00:32")
-        #expect(Formatting.eta(remainingBytes: 3_201, bytesPerSecond: 100) == "00:00:33")  // dibulatkan ke atas
+        #expect(Formatting.eta(remainingBytes: 0, bytesPerSecond: 0) == "0 sec")
+        #expect(Formatting.eta(remainingBytes: 3_200, bytesPerSecond: 100) == "32 sec")
+        #expect(Formatting.eta(remainingBytes: 3_201, bytesPerSecond: 100) == "33 sec")  // dibulatkan ke atas
     }
 
     @Test("fraction is clamped and nil for unknown totals")
