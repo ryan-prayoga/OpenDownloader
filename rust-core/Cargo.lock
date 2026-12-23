@@ -1367,7 +1367,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opendownloader-core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "aes",
  "async-trait",
@@ -1391,7 +1391,7 @@ dependencies = [
 
 [[package]]
 name = "opendownloader-host"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "opendownloader-ipc",
  "serde",
@@ -1400,7 +1400,7 @@ dependencies = [
 
 [[package]]
 name = "opendownloader-ipc"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "serde",
  "serde_json",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen-swift"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "uniffi",
 ]

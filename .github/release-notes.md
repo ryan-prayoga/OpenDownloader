@@ -1,9 +1,12 @@
 ## Highlights
 
-- **Choose videos before downloading.** Paste a page URL into Add Download to see the videos OpenDownloader finds. Select one or more, use Select All or Clear Selection, and see the selection count on the Download button.
-- **Find embedded videos without the browser extension.** OpenDownloader can fall back to yt-dlp and WebKit for JavaScript-rendered video, cross-site embeds, and AMP players. When a URL fragment points to a section, OpenDownloader can look for the video in that section.
-- **Preview duration and size.** The video list shows available metadata before you select anything. The ≈ symbol marks an estimate. When Dailymotion's manifest is unavailable, the app can estimate size using the video's duration and an advertised quality profile.
-- **Chrome extension 0.10.3** preserves the Referer Chrome sent for a media request, including requests made from an embedded player.
+- **Unfinished downloads come back.** Quit or restart, and they return to the list paused, ready to resume. If the app is force quit, a download may go back by about 1 MB per connection. Browser sign-ins are not saved, so a download that needs one may have to be started again from the browser.
+- **Your Mac stays awake while downloading.** The display can still turn off, and closing the lid still puts the Mac to sleep.
+- **Drag a finished file where you want it.** Drag its icon from the download window or the list to a folder in Finder. OpenDownloader keeps track of the new location when the folder is on the same disk.
+- **New look.** The app uses Liquid Glass on macOS 26 and later, with search and sorting in the toolbar, smoother animations, and a redesigned download window that has a Copy Link button.
+- **Fewer interruptions.** Quitting asks first only while something is downloading, and adding several links at once no longer opens a window for each one.
+- **Lower CPU use** while downloads are running, most noticeably with a long history.
+- **Chrome extension 0.10.4** explains why a download could not be sent to the app. Error messages from the app are now in English.
 
 **Downgrading:** if you update from 0.1.7 or older, this version upgrades the download database (as 0.1.8 did). An older version of the app will refuse to open it.
 
