@@ -69,6 +69,22 @@ struct CardModelTests {
         #expect(model(.completed, total: nil, done: 1_500_000).sizeText(locale: en) == "1.5 MB")
     }
 
+    @Test("stages without measurable progress are named instead of showing a stuck number")
+    func phases() {
+        func card(_ title: String, _ phase: DownloadPhase?, _ status: DownloadStatus = .downloading) -> DownloadCardModel {
+            DownloadCardModel(
+                id: 1, title: title, status: status, phase: phase, totalBytes: 5_100_000,
+                downloadedBytes: 5_100_000, speedBytesPerSecond: 263_000)
+        }
+        #expect(card("a.mp3", .preparing).detail(locale: en) == "Preparing…")
+        #expect(card("a.mp3", .processing).detail(locale: en) == "Converting to MP3…")
+        #expect(card("a.mp4", .processing).activity == "Finishing…")
+        #expect(card("a.mp3", .processing).fraction == nil)
+        #expect(card("a.mp3", .processing).timeRemaining == nil)
+        #expect(card("a.mp3", .transferringSource).sizeText(locale: en) == "5.1 MB of 5.1 MB source audio")
+        #expect(card("a.mp3", .processing, .completed).activity == nil)
+    }
+
     @Test("fraction follows downloaded and total")
     func fraction() {
         #expect(model(.downloading, total: 200, done: 50).fraction == 0.25)

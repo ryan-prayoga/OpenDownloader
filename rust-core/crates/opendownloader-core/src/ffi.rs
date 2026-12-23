@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::engine::{BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, SavedProgress, VideoPreview};
+use crate::engine::{BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, Phase, SavedProgress, VideoPreview};
 use crate::error::Error;
 use crate::ipc_server::{AddHandler, IpcConfig, IpcServer};
 use crate::manager::{Manager, TaskSnapshot, TaskState};
@@ -121,6 +121,24 @@ impl From<TaskState> for DownloadState {
     }
 }
 
+/// Lihat `engine::Phase`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DownloadPhase {
+    Preparing,
+    TransferringSource,
+    Processing,
+}
+
+impl From<Phase> for DownloadPhase {
+    fn from(phase: Phase) -> Self {
+        match phase {
+            Phase::Preparing => DownloadPhase::Preparing,
+            Phase::TransferringSource => DownloadPhase::TransferringSource,
+            Phase::Processing => DownloadPhase::Processing,
+        }
+    }
+}
+
 /// Kemajuan satu segmen. `done_bytes` hanya byte yang sudah tertulis ke berkas.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SegmentSnapshot {
@@ -143,6 +161,9 @@ pub struct DownloadSnapshot {
     /// `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
     #[uniffi(default = None)]
     pub resumable: Option<bool>,
+    /// `None`: transfer biasa.
+    #[uniffi(default = None)]
+    pub phase: Option<DownloadPhase>,
 }
 
 impl From<TaskSnapshot> for DownloadSnapshot {
@@ -165,6 +186,7 @@ impl From<TaskSnapshot> for DownloadSnapshot {
                 .collect(),
             error_message: s.error,
             resumable: s.resumable,
+            phase: s.phase.map(Into::into),
         }
     }
 }

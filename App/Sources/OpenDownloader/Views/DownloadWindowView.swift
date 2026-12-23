@@ -177,7 +177,7 @@ private struct DownloadDetail: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 // Setelah gagal yang penting adalah kegagalannya, bukan sampai mana.
-                Text(failed ? "Download failed" : percent ?? card.sizeText())
+                Text(failed ? "Download failed" : card.activity ?? percent ?? card.sizeText())
                     .font(.largeTitle.weight(.semibold))
                     .contentTransition(.numericText(value: card.fraction ?? 0))
                     .motion(value: percent)
@@ -215,7 +215,11 @@ private struct DownloadDetail: View {
             }
 
             let showsSize = percent != nil || (failed && card.downloadedBytes > 0)
-            if showsSize || card.status == .downloading {
+            if card.activity != nil {
+                Text(card.phase == .preparing ? "Reading the video details" : "Download received. This can take a moment.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if showsSize || card.status == .downloading {
                 HStack {
                     if showsSize { Text(card.sizeText()).textSelection(.enabled) }
                     Spacer(minLength: 8)

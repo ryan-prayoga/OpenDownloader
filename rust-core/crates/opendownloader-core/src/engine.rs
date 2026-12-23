@@ -118,6 +118,17 @@ pub struct SegmentProgress {
     pub done: u64,
 }
 
+/// Tahap unduhan yang tidak tergambar oleh jumlah byte saja (sekarang hanya dari yt-dlp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Info video sedang diambil; belum ada byte media.
+    Preparing,
+    /// Byte yang diterima adalah audio sumber; berkas akhirnya di-encode ulang, jadi ukurannya lain.
+    TransferringSource,
+    /// Semua byte sudah diterima; video dan audio sedang digabung atau dikonversi.
+    Processing,
+}
+
 /// Penghitung kemajuan yang dibaca UI. Aman dibaca dari thread mana pun.
 #[derive(Debug, Default)]
 pub struct Progress {
@@ -128,6 +139,7 @@ pub struct Progress {
     /// 0 belum diketahui, 1 bisa dilanjutkan, 2 tidak.
     resumable: AtomicU8,
     final_path: std::sync::Mutex<Option<PathBuf>>,
+    phase: std::sync::Mutex<Option<Phase>>,
 }
 
 /// Sumber data kemajuan segmen: rentang tetap dan penghitung yang dipakai tugas segmen.
@@ -180,6 +192,15 @@ impl Progress {
 
     fn set_resumable(&self, resumable: bool) {
         self.resumable.store(if resumable { 1 } else { 2 }, Ordering::Release);
+    }
+
+    /// `None` = transfer biasa.
+    pub fn phase(&self) -> Option<Phase> {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_phase(&self, phase: Option<Phase>) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = phase;
     }
 
     fn set_segments(&self, ranges: Vec<SegmentRange>, done: Arc<Vec<AtomicU64>>) {

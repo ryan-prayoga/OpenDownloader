@@ -132,14 +132,16 @@ export function qualityVariant(entry, { height, label, sizeBytes }) {
 }
 
 /**
- * Isi menu: tiap entri halaman diikuti kualitas aslinya (kalau sudah diketahui, per URL di
- * `qualities`) lalu varian audio. Tidak mengubah `list`.
+ * Isi menu: tiap entri (halaman diikuti varian audio), lalu kualitas asli halaman (kalau sudah
+ * diketahui, per URL di `qualities`). Kualitas ditaruh terakhir karena datang belakangan: pilihan
+ * lain tidak boleh bergeser saat hendak diklik. Tidak mengubah `list`.
  */
 export function menuEntries(list, qualities) {
-  return list.flatMap((entry) => {
-    const [best, ...audio] = withAudioVariants([entry]);
-    return [best, ...(entry.kind === "page" ? (qualities.get(entry.url) ?? []).map((q) => qualityVariant(entry, q)) : []), ...audio];
-  });
+  const pages = list.filter((entry) => entry.kind === "page");
+  return [
+    ...withAudioVariants(list),
+    ...pages.flatMap((entry) => (qualities.get(entry.url) ?? []).map((q) => qualityVariant(entry, q))),
+  ];
 }
 
 /** Pesan error Chrome untuk native messaging menjadi status yang stabil. */

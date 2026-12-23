@@ -11,7 +11,7 @@ use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 use crate::checksum::normalize_sha256;
-use crate::engine::{DownloadRequest, Engine, Outcome, Progress, SavedProgress, SegmentProgress};
+use crate::engine::{DownloadRequest, Engine, Outcome, Phase, Progress, SavedProgress, SegmentProgress};
 use crate::error::{Error, Result};
 use crate::http::RequestHeaders;
 use crate::speed::SpeedMeter;
@@ -45,6 +45,8 @@ pub struct TaskSnapshot {
     pub speed_bytes_per_sec: u64,
     /// Lihat `Progress::resumable`.
     pub resumable: Option<bool>,
+    /// Hanya terisi selama `state == Downloading`. Lihat `Progress::phase`.
+    pub phase: Option<Phase>,
     /// Progres tiap segmen; kosong kalau unduhan tidak bersegmen.
     pub segments: Vec<SegmentProgress>,
     /// Pesan kegagalan terakhir; hanya terisi saat `state == Failed`.
@@ -246,6 +248,7 @@ impl Manager {
             downloaded_bytes: downloaded,
             speed_bytes_per_sec: speed,
             resumable: task.progress.resumable(),
+            phase: task.progress.phase().filter(|_| inner.state == TaskState::Downloading),
             segments: task.progress.segments(),
             error: inner.error.clone(),
         }

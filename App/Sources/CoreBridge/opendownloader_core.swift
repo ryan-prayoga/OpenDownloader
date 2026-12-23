@@ -1368,6 +1368,10 @@ public struct DownloadSnapshot: Equatable, Hashable {
      * `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
      */
     public var resumable: Bool?
+    /**
+     * `None`: transfer biasa.
+     */
+    public var phase: DownloadPhase?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1377,7 +1381,10 @@ public struct DownloadSnapshot: Equatable, Hashable {
          */segments: [SegmentSnapshot], errorMessage: String?, 
         /**
          * `false`: jeda lalu lanjut mengulang dari awal. `None`: belum diketahui.
-         */resumable: Bool? = nil) {
+         */resumable: Bool? = nil, 
+        /**
+         * `None`: transfer biasa.
+         */phase: DownloadPhase? = nil) {
         self.id = id
         self.destPath = destPath
         self.state = state
@@ -1387,6 +1394,7 @@ public struct DownloadSnapshot: Equatable, Hashable {
         self.segments = segments
         self.errorMessage = errorMessage
         self.resumable = resumable
+        self.phase = phase
     }
 
     
@@ -1413,7 +1421,8 @@ public struct FfiConverterTypeDownloadSnapshot: FfiConverterRustBuffer {
                 speedBytesPerSec: FfiConverterUInt64.read(from: &buf), 
                 segments: FfiConverterSequenceTypeSegmentSnapshot.read(from: &buf), 
                 errorMessage: FfiConverterOptionString.read(from: &buf), 
-                resumable: FfiConverterOptionBool.read(from: &buf)
+                resumable: FfiConverterOptionBool.read(from: &buf), 
+                phase: FfiConverterOptionTypeDownloadPhase.read(from: &buf)
         )
     }
 
@@ -1427,6 +1436,7 @@ public struct FfiConverterTypeDownloadSnapshot: FfiConverterRustBuffer {
         FfiConverterSequenceTypeSegmentSnapshot.write(value.segments, into: &buf)
         FfiConverterOptionString.write(value.errorMessage, into: &buf)
         FfiConverterOptionBool.write(value.resumable, into: &buf)
+        FfiConverterOptionTypeDownloadPhase.write(value.phase, into: &buf)
     }
 }
 
@@ -1957,6 +1967,82 @@ public func FfiConverterTypeAudioFormat_lower(_ value: AudioFormat) -> RustBuffe
 
 
 
+/**
+ * Lihat `engine::Phase`.
+ */
+
+public enum DownloadPhase: Equatable, Hashable {
+    
+    case preparing
+    case transferringSource
+    case processing
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension DownloadPhase: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDownloadPhase: FfiConverterRustBuffer {
+    typealias SwiftType = DownloadPhase
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DownloadPhase {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .preparing
+        
+        case 2: return .transferringSource
+        
+        case 3: return .processing
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: DownloadPhase, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .preparing:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .transferringSource:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .processing:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadPhase_lift(_ buf: RustBuffer) throws -> DownloadPhase {
+    return try FfiConverterTypeDownloadPhase.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDownloadPhase_lower(_ value: DownloadPhase) -> RustBuffer {
+    return FfiConverterTypeDownloadPhase.lower(value)
+}
+
+
+
 
 public enum DownloadState: Equatable, Hashable {
     
@@ -2362,6 +2448,30 @@ fileprivate struct FfiConverterOptionTypeAudioFormat: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeAudioFormat.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeDownloadPhase: FfiConverterRustBuffer {
+    typealias SwiftType = DownloadPhase?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeDownloadPhase.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeDownloadPhase.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

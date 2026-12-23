@@ -86,13 +86,9 @@ function renderMedia(tab, media) {
       const qualities = document.createElement("div");
       qualities.className = "qualities loading";
       qualities.setAttribute("role", "status");
-      qualities.textContent = "Loading qualities…";
+      qualities.textContent = "Loading more qualities…";
       item.append(qualities);
-      // Dikunci sampai daftar kualitas datang (atau gagal), supaya jelas masih memuat.
-      for (const button of buttons) button.disabled = true;
-      loadQualities(tab, entry, qualities, makeButton).finally(() => {
-        for (const button of buttons) button.disabled = false;
-      });
+      loadQualities(tab, entry, qualities, makeButton);
     }
     actions.append(...buttons);
     item.append(failure);

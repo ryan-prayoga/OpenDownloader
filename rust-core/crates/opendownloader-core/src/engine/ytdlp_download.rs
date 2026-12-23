@@ -17,7 +17,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::hls_download::{find_executable, HlsJob};
-use super::{part_path, Engine, Outcome, Progress};
+use super::{part_path, Engine, Outcome, Phase, Progress};
 use crate::error::{Error, Result};
 use crate::ytdlp::{self, AudioFormat, ProgressTracker};
 
@@ -49,10 +49,19 @@ fn child_path() -> Result<std::ffi::OsString> {
     std::env::join_paths(path_env).map_err(|e| Error::InvalidRequest(e.to_string()))
 }
 
+/// Sumber info video untuk satu unduhan.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    /// Halaman yang diekstrak yt-dlp.
+    Url(&'a str),
+    /// Info yang sudah diekstrak saat daftar kualitas dibuat.
+    Info(&'a Path),
+}
+
 /// Argumen yt-dlp untuk satu unduhan. Murni, supaya bisa dites tanpa menjalankan apa pun.
 #[allow(clippy::too_many_arguments)]
 fn build_args(
-    url: &str,
+    source: Source<'_>,
     work_dir: &Path,
     ffmpeg_dir: &Path,
     deno: Option<&Path>,
@@ -101,10 +110,14 @@ fn build_args(
     args.extend(["-o".into(), format!("{RESULT_STEM}.%(ext)s").into()]);
     args.extend(["--progress-template".into(), ytdlp::progress_template().into()]);
     args.extend(["--print".into(), ytdlp::title_print_template().into()]);
+    args.extend(["--print".into(), ytdlp::processing_print_template().into()]);
+    args.extend(["--print".into(), ytdlp::sizes_print_template().into()]);
     args.extend(["--print".into(), ytdlp::final_print_template().into()]);
-    // `--` supaya URL tidak pernah dibaca sebagai opsi.
-    args.push("--".into());
-    args.push(url.into());
+    match source {
+        Source::Info(path) => args.extend(["--load-info-json".into(), path.into()]),
+        // `--` supaya URL tidak pernah dibaca sebagai opsi.
+        Source::Url(url) => args.extend(["--".into(), url.into()]),
+    }
     args
 }
 
@@ -151,16 +164,28 @@ fn titled_destination(dest: &Path, stem: &str, ext: &str) -> PathBuf {
     folder.join(name)
 }
 
-/// Berkas cookie yang dihapus saat guard dilepas, apa pun jalur keluarnya (selesai, galat, batal).
-struct CookieFile(PathBuf);
+/// Berkas rahasia (cookie, info video bertanda tangan) yang dihapus saat guard dilepas, apa pun jalur keluarnya (selesai, galat, batal).
+struct PrivateFile(PathBuf);
 
-impl CookieFile {
+impl PrivateFile {
+    /// Tulis berkas baru yang hanya bisa dibaca pemiliknya.
+    fn create(path: PathBuf, content: &str) -> std::io::Result<PrivateFile> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        let guard = PrivateFile(path);
+        file.write_all(content.as_bytes())?;
+        Ok(guard)
+    }
+
     fn path(&self) -> &Path {
         &self.0
     }
 }
 
-impl Drop for CookieFile {
+impl Drop for PrivateFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
@@ -168,19 +193,11 @@ impl Drop for CookieFile {
 
 /// Tulis nilai header `Cookie` sebagai berkas cookie Netscape di `work`. `None` kalau tidak
 /// ada cookie atau situsnya tidak dikenal (cookie tidak akan dikirim ke domain yang tidak jelas).
-fn write_cookie_file(work: &Path, url: &str, header: Option<&str>) -> Result<Option<CookieFile>> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-
+fn write_cookie_file(work: &Path, url: &str, header: Option<&str>) -> Result<Option<PrivateFile>> {
     let Some(header) = header else { return Ok(None) };
     let Some(domain) = ytdlp::cookie_domain(url) else { return Ok(None) };
     let Some(content) = ytdlp::netscape_cookie_file(header, &domain) else { return Ok(None) };
-    let path = work.join("cookies.txt");
-    let _ = std::fs::remove_file(&path);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-    let guard = CookieFile(path);
-    file.write_all(content.as_bytes())?;
-    Ok(Some(guard))
+    Ok(Some(PrivateFile::create(work.join("cookies.txt"), &content)?))
 }
 
 /// Yang dibaca dari satu kali menjalankan yt-dlp sampai prosesnya selesai.
@@ -234,8 +251,13 @@ async fn run_ytdlp(
                 Ok(Some(line)) => {
                     if let Some(parsed) = ytdlp::parse_progress_line(&line) {
                         let (downloaded, total) = tracker.update(parsed);
+                        progress.set_phase((audio == Some(AudioFormat::Mp3)).then_some(Phase::TransferringSource));
                         progress.set_downloaded(downloaded);
                         progress.set_total(total);
+                    } else if ytdlp::is_processing_start(&line) {
+                        progress.set_phase(Some(Phase::Processing));
+                    } else if line.starts_with(ytdlp::SIZES_PREFIX) {
+                        tracker.set_planned_total(ytdlp::parse_sizes_line(&line));
                     } else if let Some(path) = ytdlp::parse_final_line(&line) {
                         reported_path = Some(PathBuf::from(path));
                     } else if let Some(stem) = ytdlp::parse_title_line(&line).and_then(ytdlp::sanitize_title) {
@@ -363,6 +385,46 @@ async fn dump_info(
     }
 }
 
+/// Info video dipakai ulang selama ini. URL media YouTube berlaku beberapa jam, jadi masih aman.
+const INFO_TTL: Duration = Duration::from_secs(10 * 60);
+/// Satu info YouTube sekitar 0,7 MB.
+const MAX_CACHED_INFO: usize = 8;
+
+/// yt-dlp, URL, dan apakah memakai cookie (jendela privat tidak boleh memakai info sesi biasa).
+type InfoKey = (PathBuf, String, bool);
+type InfoCell = Arc<tokio::sync::OnceCell<String>>;
+
+/// Hasil `yt-dlp -J` terakhir, di memori saja. Ekstraksi YouTube makan beberapa detik; unduhan yang
+/// dipilih dari daftar kualitas memakai hasil yang sama, atau menunggu ekstraksi yang masih berjalan.
+static INFO_CACHE: std::sync::Mutex<Vec<(InfoKey, std::time::Instant, InfoCell)>> = std::sync::Mutex::new(Vec::new());
+
+fn info_cell(key: &InfoKey, create: bool) -> Option<InfoCell> {
+    let mut cache = INFO_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(_, created, _)| created.elapsed() < INFO_TTL);
+    if let Some((_, _, cell)) = cache.iter().find(|(k, _, _)| k == key) {
+        return Some(Arc::clone(cell));
+    }
+    if !create {
+        return None;
+    }
+    if cache.len() >= MAX_CACHED_INFO {
+        cache.remove(0);
+    }
+    let cell = InfoCell::default();
+    cache.push((key.clone(), std::time::Instant::now(), Arc::clone(&cell)));
+    Some(cell)
+}
+
+fn forget_info(key: &InfoKey) {
+    INFO_CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _, _)| k != key);
+}
+
+/// Info yang sudah ada, atau hasil ekstraksi yang sedang berjalan. Tidak pernah memulai ekstraksi.
+async fn known_info(key: &InfoKey) -> Option<String> {
+    let cell = info_cell(key, false)?;
+    cell.get_or_try_init(|| async { Err::<String, ()>(()) }).await.ok().cloned()
+}
+
 /// Pilihan kualitas satu halaman video, tanpa mengunduh. Cookie yang ditolak YouTube diulang
 /// sekali tanpa cookie, sama seperti unduhan. `ytdlp = None` berarti cari yt-dlp terpasang.
 pub async fn list_video_qualities(url: &str, cookies: Option<&str>, ytdlp: Option<PathBuf>) -> std::result::Result<Vec<FormatOption>, String> {
@@ -370,18 +432,25 @@ pub async fn list_video_qualities(url: &str, cookies: Option<&str>, ytdlp: Optio
         return Err("not a supported video page".to_owned());
     }
     let bin = ytdlp.or_else(find_ytdlp).filter(|p| p.is_file()).ok_or_else(|| "yt-dlp is required for this site (brew install yt-dlp)".to_owned())?;
+    let cell = info_cell(&(bin.clone(), url.to_owned(), cookies.is_some()), true).unwrap_or_default();
+    let info = cell.get_or_try_init(|| extract_info(&bin, url, cookies)).await?;
+    Ok(ytdlp::parse_qualities(info))
+}
+
+/// Info video yang memuat pilihan kualitas.
+async fn extract_info(bin: &Path, url: &str, cookies: Option<&str>) -> std::result::Result<String, String> {
     let scratch = ScratchDir::create().map_err(|e| e.to_string())?;
     let cookie_file = write_cookie_file(&scratch.0, url, cookies).map_err(|e| e.to_string())?;
-    let mut result = dump_info(&bin, url, cookie_file.as_ref().map(|f| f.path()), None).await;
+    let mut result = dump_info(bin, url, cookie_file.as_ref().map(|f| f.path()), None).await;
     if cookie_file.is_some() && result.as_ref().is_err_and(|e| ytdlp::is_cookie_session_rejection(e)) {
         drop(cookie_file);
-        result = dump_info(&bin, url, None, None).await;
+        result = dump_info(bin, url, None, None).await;
     }
-    let list = ytdlp::parse_qualities(&result?);
-    if list.is_empty() {
+    let info = result?;
+    if ytdlp::parse_qualities(&info).is_empty() {
         return Err("no quality options for this page".to_owned());
     }
-    Ok(list)
+    Ok(info)
 }
 
 #[derive(uniffi::Record)]
@@ -568,6 +637,7 @@ impl Engine {
         progress.set_total(None);
         progress.set_downloaded(0);
         progress.clear_segments();
+        progress.set_phase(Some(Phase::Preparing));
 
         // Dicek sebelum proses apa pun jalan, dengan pesan yang memberi tahu cara memperbaikinya.
         let ytdlp_bin = self
@@ -587,10 +657,18 @@ impl Engine {
         let path_env = child_path()?;
         let max_height = self.max_height_for(&request);
 
+        let info_key = (ytdlp_bin.clone(), request.url.clone(), cookie_header.is_some());
+        let known = tokio::select! {
+            known = known_info(&info_key) => known,
+            _ = cancel.cancelled() => return Ok(Outcome::Stopped),
+        };
+        let mut info_file = known.map(|info| PrivateFile::create(work.join("info.json"), &info)).transpose()?;
+
         // Galat percobaan bercookie, kalau sedang mengulang tanpa cookie.
         let mut rejected_with_cookies: Option<String> = None;
         let run = loop {
-            let args = build_args(&request.url, &work, &ffmpeg_dir, deno.as_deref(), max_height, cookie_file.as_ref().map(|f| f.path()), request.audio);
+            let source = info_file.as_ref().map_or(Source::Url(&request.url), |file| Source::Info(file.path()));
+            let args = build_args(source, &work, &ffmpeg_dir, deno.as_deref(), max_height, cookie_file.as_ref().map(|f| f.path()), request.audio);
             let mut command = tokio::process::Command::new(&ytdlp_bin);
             command
                 .args(&args)
@@ -607,6 +685,14 @@ impl Engine {
             if run.status.success() {
                 break run;
             }
+            // Info tersimpan bisa kedaluwarsa atau ditolak: ulangi dengan ekstraksi baru.
+            if info_file.take().is_some() {
+                forget_info(&info_key);
+                progress.set_downloaded(0);
+                progress.set_total(None);
+                progress.set_phase(Some(Phase::Preparing));
+                continue;
+            }
             let summary = ytdlp::error_summary(&run.stderr);
             if ytdlp::is_generic_page_candidate(&request.url) && summary.starts_with("Unsupported URL:") {
                 // Halaman tanpa media tetap bisa diunduh sebagai HTML. Jangan hapus fragmen
@@ -614,6 +700,7 @@ impl Engine {
                 drop(cookie_file);
                 let _ = std::fs::remove_dir(&work);
                 progress.set_resumable(false);
+                progress.set_phase(None);
                 return Err(Error::WebPage);
             }
             // YouTube bisa menolak sesi bercookie padahal videonya publik: coba sekali tanpa cookie.
@@ -622,6 +709,7 @@ impl Engine {
                 rejected_with_cookies = Some(summary);
                 progress.set_downloaded(0);
                 progress.set_total(None);
+                progress.set_phase(Some(Phase::Preparing));
                 continue;
             }
             let message = match &rejected_with_cookies {
@@ -717,13 +805,20 @@ mod tests {
 
     #[test]
     fn args_end_with_double_dash_and_url() {
-        let args = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, None, None, None));
+        let args = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, None, None, None));
         assert_eq!(&args[args.len() - 2..], ["--", "https://youtu.be/x"]);
     }
 
     #[test]
+    fn saved_info_replaces_the_url() {
+        let args = strings(&build_args(Source::Info(Path::new("/w/info.json")), Path::new("/w"), Path::new("/f"), None, None, None, None));
+        assert_eq!(&args[args.len() - 2..], ["--load-info-json", "/w/info.json"]);
+        assert!(!args.contains(&"--".to_owned()));
+    }
+
+    #[test]
     fn args_confine_output_and_temp_to_work_dir() {
-        let args = strings(&build_args("https://youtu.be/x", Path::new("/w/a.mp4.odparts"), Path::new("/f"), None, None, None, None));
+        let args = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w/a.mp4.odparts"), Path::new("/f"), None, None, None, None));
         assert!(args.windows(2).any(|w| w == ["-P", "home:/w/a.mp4.odparts"]));
         assert!(args.windows(2).any(|w| w == ["-P", "temp:/w/a.mp4.odparts"]));
         assert!(args.windows(2).any(|w| w == ["-o", "result.%(ext)s"]));
@@ -732,16 +827,16 @@ mod tests {
 
     #[test]
     fn args_include_deno_and_height_cap_only_when_given() {
-        let plain = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, None, None, None));
+        let plain = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, None, None, None));
         assert!(!plain.iter().any(|a| a == "--js-runtimes" || a == "-S"));
-        let full = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), Some(Path::new("/bin/deno")), Some(1080), None, None));
+        let full = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), Some(Path::new("/bin/deno")), Some(1080), None, None));
         assert!(full.windows(2).any(|w| w == ["--js-runtimes", "deno:/bin/deno"]));
         assert!(full.windows(2).any(|w| w == ["-S", "res:1080"]));
     }
 
     #[test]
     fn audio_only_extracts_m4a_without_video_options() {
-        let args = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, Some(720), None, Some(AudioFormat::M4a)));
+        let args = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, Some(720), None, Some(AudioFormat::M4a)));
         assert!(args.windows(2).any(|w| w == ["-f", "ba[ext=m4a]/ba/b"]), "{args:?}");
         assert!(args.contains(&"-x".to_owned()));
         assert!(args.windows(2).any(|w| w == ["--audio-format", "m4a"]));
@@ -751,16 +846,16 @@ mod tests {
 
     #[test]
     fn video_mode_keeps_the_mp4_preset() {
-        let args = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, None, None, None));
+        let args = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, None, None, None));
         assert!(args.windows(2).any(|w| w == ["-t", "mp4"]));
         assert!(!args.contains(&"-x".to_owned()));
     }
 
     #[test]
     fn args_pass_the_cookie_file_only_when_given() {
-        let none = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, None, None, None));
+        let none = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, None, None, None));
         assert!(!none.contains(&"--cookies".to_owned()));
-        let some = strings(&build_args("https://youtu.be/x", Path::new("/w"), Path::new("/f"), None, None, Some(Path::new("/w/cookies.txt")), None));
+        let some = strings(&build_args(Source::Url("https://youtu.be/x"), Path::new("/w"), Path::new("/f"), None, None, Some(Path::new("/w/cookies.txt")), None));
         assert!(some.windows(2).any(|w| w == ["--cookies", "/w/cookies.txt"]));
     }
 

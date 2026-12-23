@@ -44,6 +44,8 @@ impl AudioFormat {
 pub const PROGRESS_PREFIX: &str = "odl-p";
 pub const FINAL_PREFIX: &str = "odl-final";
 pub const TITLE_PREFIX: &str = "odl-title";
+pub const SIZES_PREFIX: &str = "odl-sizes";
+pub const PROCESSING_PREFIX: &str = "odl-pp";
 /// Batas panjang nama berkas (byte), sama dengan `DestinationPlanner.maxFileNameBytes` di app.
 const MAX_FILE_NAME_BYTES: usize = 200;
 
@@ -320,6 +322,29 @@ pub fn title_print_template() -> String {
     format!("before_dl:{TITLE_PREFIX} %(title)s")
 }
 
+/// Ukuran tiap stream yang akan digabung, supaya total gabungannya diketahui sejak awal.
+pub fn sizes_print_template() -> String {
+    format!("before_dl:{SIZES_PREFIX} %(requested_formats.:.{{filesize,filesize_approx}})j")
+}
+
+/// Dicetak setelah semua stream terunduh, tepat sebelum penggabungan atau konversi audio.
+/// Bukan `--progress-template postprocess:`, karena dengan `--quiet` baris itu keluar di stderr.
+pub fn processing_print_template() -> String {
+    format!("post_process:{PROCESSING_PREFIX} %(id)s")
+}
+
+/// `true` untuk baris yang menandai pascaproses mulai.
+pub fn is_processing_start(line: &str) -> bool {
+    line.strip_prefix(PROCESSING_PREFIX).is_some_and(|rest| rest.starts_with(' '))
+}
+
+/// Jumlah ukuran semua stream dari baris `odl-sizes [...]`; `None` kalau ada yang tidak diketahui.
+pub fn parse_sizes_line(line: &str) -> Option<u64> {
+    let streams: Vec<Value> = serde_json::from_str(line.strip_prefix(SIZES_PREFIX)?.trim()).ok()?;
+    let sizes = streams.iter().map(|stream| format_size(stream, None).map(|(size, _)| size as u64));
+    sizes.sum::<Option<u64>>().filter(|total| *total > 0)
+}
+
 pub fn final_print_template() -> String {
     format!("after_move:{FINAL_PREFIX} %(filepath)s")
 }
@@ -400,29 +425,36 @@ pub fn parse_final_line(line: &str) -> Option<&str> {
 
 /// Menyatukan progres beberapa stream (video lalu audio) menjadi satu penghitung.
 /// Tiap stream memulai `downloaded_bytes` dari nol; stream yang sudah `finished` dijumlahkan.
-/// Total hanya diketahui sampai stream yang sedang berjalan, jadi bilah bisa turun sedikit saat
-/// stream berikutnya mulai (yt-dlp tidak memberi total gabungan di depan).
+/// Total memakai jumlah ukuran semua stream (`set_planned_total`) kalau diketahui. Tanpa itu total
+/// hanya mencakup stream yang sedang berjalan, jadi bilah bisa turun saat stream berikutnya mulai.
 #[derive(Debug, Default)]
 pub struct ProgressTracker {
     finished_bytes: u64,
     current: u64,
     current_total: Option<u64>,
+    planned_total: Option<u64>,
 }
 
 impl ProgressTracker {
+    pub fn set_planned_total(&mut self, total: Option<u64>) {
+        self.planned_total = total;
+    }
+
     /// Mengembalikan `(byte terunduh, total kalau diketahui)`.
     pub fn update(&mut self, line: ProgressLine) -> (u64, Option<u64>) {
         if line.finished {
             self.finished_bytes = self.finished_bytes.saturating_add(line.downloaded);
             self.current = 0;
             self.current_total = None;
-            return (self.finished_bytes, Some(self.finished_bytes));
+            return (self.finished_bytes, Some(self.finished_bytes.max(self.planned_total.unwrap_or(0))));
         }
         self.current = line.downloaded;
         self.current_total = line.total;
         (
             self.finished_bytes.saturating_add(self.current),
-            self.current_total.map(|t| self.finished_bytes.saturating_add(t.max(self.current))),
+            self.current_total
+                .map(|t| self.finished_bytes.saturating_add(t.max(self.current)))
+                .max(self.planned_total.map(|t| t.max(self.finished_bytes.saturating_add(self.current)))),
         )
     }
 }
@@ -576,6 +608,24 @@ mod tests {
     fn tracker_total_never_below_downloaded() {
         let mut t = ProgressTracker::default();
         assert_eq!(t.update(line(false, 120, Some(100))), (120, Some(120)));
+    }
+
+    #[test]
+    fn planned_total_keeps_the_total_steady_across_streams() {
+        let line = |finished, downloaded, total| ProgressLine { finished, downloaded, total: Some(total) };
+        let mut tracker = ProgressTracker::default();
+        tracker.set_planned_total(parse_sizes_line(r#"odl-sizes [{"filesize": 400}, {"filesize_approx": 300}]"#));
+        assert_eq!(tracker.update(line(false, 100, 400)), (100, Some(700)));
+        assert_eq!(tracker.update(line(true, 400, 400)), (400, Some(700)));
+        assert_eq!(tracker.update(line(false, 50, 300)), (450, Some(700)));
+        assert_eq!(tracker.update(line(true, 300, 300)), (700, Some(700)));
+    }
+
+    #[test]
+    fn sizes_need_every_stream_to_be_known() {
+        for line in ["odl-sizes NA", "odl-sizes []", r#"odl-sizes [{"filesize": 400}, {}]"#, "odl-p x"] {
+            assert_eq!(parse_sizes_line(line), None, "{line}");
+        }
     }
 
     #[test]

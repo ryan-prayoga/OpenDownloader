@@ -94,7 +94,7 @@ public struct DownloadCardView: View {
                 .lineLimit(isCompleted ? 2 : 1)
                 .truncationMode(.middle)
             Spacer(minLength: GlassMetrics.grid)
-            if model.status == .downloading {
+            if model.status == .downloading, model.activity == nil {
                 Text(Formatting.speed(model.speedBytesPerSecond))
                     .font(.callout)
                     .monospacedDigit()

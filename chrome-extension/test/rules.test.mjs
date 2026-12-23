@@ -353,13 +353,13 @@ test("audio page names take the audio extension, video pages .mp4, files keep th
 
 const QUALITIES = [{ height: 1920, label: "2160p", sizeBytes: 1_071_604_538 }, { height: 960, label: "1080p" }];
 
-test("qualityVariants puts the real qualities after the best entry, then audio", () => {
+test("menuEntries puts the real qualities last, so the other choices never move when they arrive", () => {
   const page = pageEntry("https://youtu.be/x", 1);
   const list = menuEntries([page], new Map([[page.url, QUALITIES]]));
   assert.deepEqual(list.map((e) => [e.maxHeight, e.quality, e.audio]), [
-    [undefined, undefined, undefined], [1920, "2160p", undefined], [960, "1080p", undefined], [undefined, undefined, "m4a"], [undefined, undefined, "mp3"],
+    [undefined, undefined, undefined], [undefined, undefined, "m4a"], [undefined, undefined, "mp3"], [1920, "2160p", undefined], [960, "1080p", undefined],
   ]);
-  assert.equal(list[1].sizeBytes, 1_071_604_538);
+  assert.equal(list[3].sizeBytes, 1_071_604_538);
   assert.equal("maxHeight" in page, false);
 });
 

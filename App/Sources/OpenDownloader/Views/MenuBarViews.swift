@@ -284,7 +284,7 @@ private struct MenuDownloadRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(item.title).font(.callout).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
-                    if card.status == .downloading {
+                    if card.status == .downloading, card.activity == nil {
                         Text(Formatting.speed(card.speedBytesPerSecond))
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }

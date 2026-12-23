@@ -35,9 +35,20 @@ struct DownloadItem: Identifiable, Equatable {
     var cardModel: DownloadCardModel {
         DownloadCardModel(
             id: id, title: title, host: sourceHost, status: snapshot.state.cardStatus,
+            phase: snapshot.phase?.cardPhase,
             totalBytes: snapshot.totalBytes, downloadedBytes: snapshot.downloadedBytes,
             speedBytesPerSecond: snapshot.speedBytesPerSec,
             errorMessage: snapshot.errorMessage)
+    }
+}
+
+extension CoreBridge.DownloadPhase {
+    var cardPhase: GlassUI.DownloadPhase {
+        switch self {
+        case .preparing: .preparing
+        case .transferringSource: .transferringSource
+        case .processing: .processing
+        }
     }
 }
 

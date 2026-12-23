@@ -120,12 +120,12 @@ test("pillLabel shows the type and size of the first entry, like other download 
   assert.equal(pillLabel([]), "Download");
 });
 
-test("menuStatus locks the menu only while a page's quality list is loading", () => {
+test("menuStatus reports a page's quality list only while loading or after a failure", () => {
   const media = [entry("https://youtu.be/a", "page"), entry("https://x.com/v.mp4", "file")];
   const none = new Set();
   const first = new Set(["https://youtu.be/a"]);
-  assert.deepEqual(menuStatus(media, first, none), { hint: "Loading qualities…", busy: true });
+  assert.deepEqual(menuStatus(media, first, none), { hint: "Loading more qualities…", busy: true });
   assert.deepEqual(menuStatus(media, none, first), { hint: "Quality list unavailable", busy: false }, "gagal: pilihan lain tetap bisa dipakai");
-  assert.deepEqual(menuStatus(media, none, none), { hint: "Choose what to download", busy: false });
-  assert.deepEqual(menuStatus(media, new Set(["https://youtu.be/lama"]), none), { hint: "Choose what to download", busy: false }, "video sebelumnya tidak mengunci");
+  assert.deepEqual(menuStatus(media, none, none), null);
+  assert.deepEqual(menuStatus(media, new Set(["https://youtu.be/lama"]), none), null, "video sebelumnya tidak ikut");
 });

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use opendownloader_core::engine::{list_video_qualities, parts_dir, BrowserMedia, BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, Outcome, Progress};
+use opendownloader_core::engine::{list_video_qualities, parts_dir, BrowserMedia, BrowserMediaResolver, DownloadRequest, Engine, EngineConfig, Outcome, Phase, Progress};
 use opendownloader_core::error::Error;
 use opendownloader_core::storage::Store;
 use opendownloader_core::ytdlp::AudioFormat;
@@ -715,6 +715,115 @@ async fn listing_reports_errors_and_rejects_other_urls() {
     assert!(list_video_qualities(PAGE_URL, None, Some(empty)).await.is_err());
 }
 
+/// yt-dlp palsu: `-J` mencetak info (setelah `delay` detik), `--load-info-json` menjalankan
+/// `with_info`, dan unduhan dari URL berhasil. Tiap pemanggilan dicatat ke `runs`.
+fn info_aware(dir: &Path, runs: &Path, delay: &str, with_info: &str) -> PathBuf {
+    fake_ytdlp(
+        dir,
+        "info-aware.sh",
+        &format!(
+            r#"MODE=url; INFO=""; PREV=""
+for a in "$@"; do
+  [ "$a" = "-J" ] && MODE=list
+  [ "$PREV" = "--load-info-json" ] && MODE=info && INFO="$a"
+  PREV="$a"
+done
+echo "$MODE" >> '{runs}'
+case "$MODE" in
+list) sleep {delay}; {PRINT_INFO} ;;
+info) grep -q formats "$INFO" || exit 9
+[ "$(stat -f %Lp "$INFO")" = 600 ] || exit 10
+{with_info} ;;
+url) {SUCCEED} ;;
+esac
+"#,
+            runs = runs.display()
+        ),
+    )
+}
+
+#[tokio::test]
+async fn download_reuses_the_info_of_the_quality_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs.txt");
+    let ytdlp = info_aware(dir.path(), &runs, "0", SUCCEED);
+
+    list_video_qualities(PAGE_URL, None, Some(ytdlp.clone())).await.unwrap();
+    list_video_qualities(PAGE_URL, None, Some(ytdlp.clone())).await.unwrap();
+    let (result, _) = run(&engine(dir.path(), Some(ytdlp.clone())), &dir.path().join("a.mp4")).await;
+    assert!(matches!(result, Ok(Outcome::Completed { bytes: 1 })), "{result:?}");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap(), "list\ninfo\n");
+
+    // Info tanpa cookie tidak dipakai untuk unduhan bercookie.
+    let (result, _) = run_with_cookie(ytdlp, dir.path()).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap(), "list\ninfo\nurl\n");
+}
+
+#[tokio::test]
+async fn download_waits_for_a_quality_list_that_is_still_loading() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs.txt");
+    let ytdlp = info_aware(dir.path(), &runs, "1", SUCCEED);
+
+    let listing = tokio::spawn({
+        let ytdlp = ytdlp.clone();
+        async move { list_video_qualities(PAGE_URL, None, Some(ytdlp)).await }
+    });
+    while !runs.exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (result, _) = run(&engine(dir.path(), Some(ytdlp)), &dir.path().join("a.mp4")).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(listing.await.unwrap().is_ok());
+    assert_eq!(std::fs::read_to_string(&runs).unwrap(), "list\ninfo\n");
+}
+
+#[tokio::test]
+async fn rejected_saved_info_falls_back_to_a_fresh_extraction() {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = dir.path().join("runs.txt");
+    let ytdlp = info_aware(dir.path(), &runs, "0", "echo 'ERROR: HTTP Error 403' >&2; exit 1");
+
+    list_video_qualities(PAGE_URL, None, Some(ytdlp.clone())).await.unwrap();
+    let (result, _) = run(&engine(dir.path(), Some(ytdlp)), &dir.path().join("a.mp4")).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(std::fs::read_to_string(&runs).unwrap(), "list\ninfo\nurl\n");
+}
+
+#[tokio::test]
+async fn phases_cover_the_time_before_and_after_the_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let step = |name: &str| format!("while [ ! -e '{}' ]; do sleep 0.02; done\n", dir.path().join(name).display());
+    let body = format!(
+        "{}echo 'odl-p downloading 50 100 NA'\n{}echo 'odl-p finished 100 100 NA'\necho 'odl-pp abc'\n{}{SUCCEED}\n",
+        step("one"), step("two"), step("three"),
+    );
+    let ytdlp = fake_ytdlp(dir.path(), "phases.sh", &body);
+    let engine = engine(dir.path(), Some(ytdlp));
+    let progress = Arc::new(Progress::default());
+    let mut request = request(&dir.path().join("a.mp3"));
+    request.audio = Some(AudioFormat::Mp3);
+    let task = tokio::spawn({
+        let progress = Arc::clone(&progress);
+        async move { engine.download(request, progress, CancellationToken::new()).await }
+    });
+
+    for (phase, next) in [(Phase::Preparing, "one"), (Phase::TransferringSource, "two"), (Phase::Processing, "three")] {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while progress.phase() != Some(phase) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("tahap {phase:?} tidak pernah tampil"));
+        std::fs::write(dir.path().join(next), b"").unwrap();
+    }
+    assert!(task.await.unwrap().is_ok());
+}
+
 /// yt-dlp palsu yang menyimpan argumennya (satu per baris) ke `args.txt` di `dir`.
 fn args_recorder(dir: &Path) -> PathBuf {
     fake_ytdlp(
@@ -927,4 +1036,44 @@ async fn real_ytdlp_audio_only_produces_an_m4a_without_video() {
         .expect("ffprobe");
     let streams = String::from_utf8_lossy(&probe.stdout);
     assert!(streams.contains("audio") && !streams.contains("video"), "streams: {streams}");
+}
+
+/// yt-dlp sungguhan: unduhan setelah daftar kualitas tidak mengekstrak ulang, dan tahap konversi tampil.
+#[tokio::test]
+#[ignore = "butuh jaringan, yt-dlp, dan ffmpeg terpasang"]
+async fn real_ytdlp_download_after_listing_starts_sooner_and_reports_conversion() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("reuse.db")).unwrap());
+    let engine = Engine::new(EngineConfig::default(), store).unwrap();
+    let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let started = std::time::Instant::now();
+    list_video_qualities(url, None, None).await.expect("daftar kualitas");
+    let listing = started.elapsed();
+
+    let mut req = request(&dir.path().join("x.mp3"));
+    req.url = url.to_owned();
+    req.audio = Some(AudioFormat::Mp3);
+    let progress = Arc::new(Progress::default());
+    let started = std::time::Instant::now();
+    let watcher = tokio::spawn({
+        let progress = Arc::clone(&progress);
+        async move {
+            let mut phases = Vec::new();
+            loop {
+                if phases.last().map(|(phase, _)| *phase) != Some(progress.phase()) {
+                    phases.push((progress.phase(), started.elapsed()));
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                if phases.last().is_some_and(|(phase, _)| *phase == Some(Phase::Processing)) {
+                    return phases;
+                }
+            }
+        }
+    });
+    engine.download(req, Arc::clone(&progress), CancellationToken::new()).await.expect("unduhan gagal");
+    let phases = tokio::time::timeout(Duration::from_secs(1), watcher).await.expect("tahap konversi").unwrap();
+    println!("daftar {listing:?}, tahap {phases:?}, selesai {:?}", started.elapsed());
+
+    let first_bytes = phases.iter().find(|(phase, _)| *phase == Some(Phase::TransferringSource)).expect("transfer").1;
+    assert!(first_bytes < listing, "mulai {first_bytes:?}, daftar {listing:?}");
 }
