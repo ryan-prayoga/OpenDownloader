@@ -100,6 +100,9 @@ final class AppModel {
             store.onFailed = { [notifications, settings] item in
                 if settings.notificationsEnabled { notifications.notifyFailed(item) }
             }
+            notifications.onOpenFailed = { [weak store, downloadWindows] notice in
+                if let id = store?.downloadID(for: notice) { downloadWindows.present(id) }
+            }
             AppDelegate.quitPrompt = { [store] isAutomatic in
                 store.refresh()
                 return QuitPrompt(snapshots: store.items.map(\.snapshot), isAutomatic: isAutomatic)

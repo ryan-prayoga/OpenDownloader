@@ -197,6 +197,13 @@ final class DownloadStore {
 
     // MARK: Turunan
 
+    /// Unduhan yang dimaksud satu notifikasi gagal; `nil` kalau sudah disingkirkan dari daftar. Notifikasi
+    /// dari sesi sebelumnya dicocokkan lewat tujuan berkasnya.
+    func downloadID(for notice: FailureNotice) -> UInt64? {
+        if notice.session == DownloadWindowRef.currentSession.uuidString, item(notice.id) != nil { return notice.id }
+        return items.last { $0.snapshot.destPath == notice.path && $0.snapshot.state != .completed }?.id
+    }
+
     var activeCount: Int { count(for: .downloading) }
 
     var totalSpeed: UInt64 {
