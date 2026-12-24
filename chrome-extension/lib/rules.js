@@ -42,11 +42,12 @@ export function fileExtensions(nameOrUrl) {
 }
 
 /**
- * Apakah unduhan ini diambil alih OpenDownloader. Tidak pernah untuk mode penyamaran, URL
- * non-http (blob:, data:, file:), atau unduhan yang dimulai extension lain.
+ * Apakah unduhan ini diambil alih OpenDownloader. Tidak pernah untuk URL non-http (blob:, data:,
+ * file:) atau unduhan yang dimulai extension lain. Unduhan jendela penyamaran ikut diambil: browser
+ * hanya meneruskannya ke extension kalau pengguna mengizinkannya di jendela penyamaran.
  */
 export function shouldIntercept(item, settings) {
-  if (!settings.enabled || item.incognito || item.byExtensionId) return false;
+  if (!settings.enabled || item.byExtensionId) return false;
   if (!isHttp(item.url)) return false;
   if (settings.captureAll) return true;
   // Nama dari browser (Content-Disposition) lebih tepat daripada URL.

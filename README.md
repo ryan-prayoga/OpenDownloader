@@ -36,7 +36,7 @@ To update, replace the app in Applications. For the extension, replace the folde
 ## Privacy
 
 - No analytics. Apart from your downloads (and the tools above fetching them), the app's only request of its own is the update check to `api.github.com`.
-- To download things that need your login, the extension sends that site's cookies to the app on your Mac. For video sites they are written to a private temporary file for yt-dlp and removed when it finishes. Private (incognito) windows send no cookies.
+- To download things that need your login, the extension sends that site's cookies to the app on your Mac. For video sites they are written to a private temporary file for yt-dlp and removed when it finishes. Downloads from private (incognito) windows are captured only if you allow the extension in them. They send no cookies, so one that needs a sign-in can fail in the app, and they appear in the app's download history like any other.
 
 ## Limitations
 

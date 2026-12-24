@@ -46,10 +46,19 @@ test("the browser's filename wins over the URL, and the URL is used when there i
   assert.equal(shouldIntercept(item({ filename: "/d/page.html", url: "https://x.com/archive.zip" }), on), false);
 });
 
-test("disabled, incognito, and non-http downloads are never intercepted", () => {
+// Chrome hanya meneruskan unduhan penyamaran kalau pengguna menyalakan "Allow in Private/Incognito".
+test("private-window downloads are intercepted like any other", () => {
+  assert.equal(shouldIntercept(item({ incognito: true }), on), true);
+  const rar = item({
+    incognito: true,
+    filename: "Eksibbb.rar",
+    url: "https://dns600.userdrive.org:8443/d/token/Eksibbb.rar?ffp=abc",
+  });
+  assert.equal(shouldIntercept(rar, on), true);
+});
+
+test("disabled and non-http downloads are never intercepted", () => {
   assert.equal(shouldIntercept(item(), { ...on, enabled: false }), false);
-  assert.equal(shouldIntercept(item({ incognito: true }), on), false);
-  assert.equal(shouldIntercept(item({ incognito: true }), { ...on, captureAll: true }), false);
   for (const url of ["blob:https://x.com/uuid", "data:application/zip;base64,AAAA", "file:///a.zip", "ftp://x.com/a.zip", "javascript:alert(1)"]) {
     assert.equal(shouldIntercept(item({ url }), { ...on, captureAll: true }), false, url);
   }
